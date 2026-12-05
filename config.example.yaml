@@ -1,0 +1,98 @@
+# ============================================================
+#  Contrôleur aérien IA — configuration
+#  Plus besoin de modifier ce fichier à la main : utilise l'onglet
+#  « Configuration » de la page de contrôle (il le réécrit).
+# ============================================================
+
+xplane:
+  host: 127.0.0.1          # 127.0.0.1 si le programme tourne sur le même PC que X-Plane
+  port: 49000              # port UDP de X-Plane (valeur par défaut, rien à régler dans X-Plane)
+  # Dossier X-Plane : sert à lire les pistes, fréquences, ILS et plans de vol .fms
+  path: "D:/SteamLibrary/steamapps/common/X-Plane 11"
+  # Liaison : auto (FlyWithLua sous Linux, UDP sous Windows), flywithlua (fichiers, sans le réseau d'X-Plane) ou udp
+  link: auto
+
+# Plan de vol (ou import SimBrief / .fms depuis la page)
+flight:
+  callsign_icao: THT7            # indicatif écrit (plan de vol, transpondeur)
+  callsign_spoken: "Tahiti 7"    # indicatif prononcé à la radio
+  aircraft: B789
+  origin: KLAX
+  destination: KLAX
+  cruise_ft: 10000
+  route: "DCT"
+  origin_rwy: ""                 # piste prévue (utilisée par vent calme, ou toujours si force_planned_runway)
+  destination_rwy: ""
+  alternate: ""
+
+simbrief:
+  username: ""                   # ton nom d'utilisateur SimBrief (facultatif)
+  auto_load: false               # charger ton dernier plan SimBrief à chaque démarrage
+
+atc:
+  language: fr                   # fr = phraséologie française, en = anglais OACI
+  strict_frequency: true         # l'ATC ne répond que si COM1 est sur la bonne fréquence
+  atis_ia: false                 # false : ATIS de X-Plane ; true : l'IA diffuse l'ATIS
+  force_planned_runway: false    # true : piste prévue imposée, même avec du vent arrière
+  taxi_guidance: true            # flèche de guidage au sol dans la page (vers la piste, puis le parking)
+  taxi_callouts: true            # annonces du copilote pendant le roulage (virages, pistes à traverser, point d'arrêt)
+  copilot_ask: true              # le copilote demande mon accord avant chaque appel (collationnements automatiques)
+  strict_charts: true            # le contrôle s'en tient aux altitudes des cartes (WAKER 6000 = 6000)
+
+llm:
+  # anthropic (Claude), openai (DeepSeek, Mistral, OpenAI...), ollama (local) ou mock (test sans IA)
+  provider: openai
+  model: deepseek-flash
+  api_key: ""                    # clé saisie dans la page (onglet Configuration)
+  api_key_env: DEEPSEEK_API_KEY  # sinon, variable d'environnement qui contient ta clé
+  base_url: https://api.deepseek.com
+  ollama_url: http://localhost:11434
+  ollama_model: llama3.1:8b
+
+voice:
+  tts_enabled: true              # voix activées
+  rate: 1                        # vitesse de parole (-10 à 10)
+  radio_effect: true             # son « radio » (grésillement) sur l'ATC
+  per_station: true              # une voix différente par position (Prévol, Sol, Tour...)
+  atc_fr: ""                     # vide = automatique ; ex. "windows:Microsoft Paul" ou "piper:fr_FR-upmc-medium#1"
+  atc_en: ""                     # ex. "windows:Microsoft David"
+  instructor: ""                 # ex. "windows:Microsoft Julie"
+
+instructor:
+  enabled: true                  # questions « ? ... », portes 1000/500 ft, toucher, débriefing
+  phraseology: true              # corrige ta phraséologie après chaque message radio
+  vapp_kt:                       # ta vitesse d'approche (sinon dans l'onglet Instructeur)
+  speak: false                   # true : l'instructeur parle aussi (portes, toucher)
+  prompter: true                 # souffleur : affiche la phrase à transmettre après chaque message ATC
+  flap_limits: "1 = 250, 5 = 230, 15 = 215, 20 = 210, 25 = 180, 30 = 170"   # vitesses max des volets (787-9)
+  prompter_mode: toujours        # toujours, delai (après 10 s sans réponse) ou erreur (seulement après une correction)
+
+web:
+  port: 8080                     # page de contrôle (port suivant pris automatiquement si occupé)
+  lan: true                      # true : accessible depuis ta tablette/ton téléphone (même Wi-Fi)
+  open_browser: true             # ouvre la page au démarrage
+  token: ""                      # code d'accès, créé automatiquement au premier lancement (ne pas partager)
+
+mic:
+  enabled: false                 # parler au micro
+  engine: deepseek               # deepseek (en ligne, avec ta clé DeepSeek) ou local (Whisper sur le PC)
+  model: small                   # Whisper local : small (précis, ≈ 470 Mo) ou base (rapide, ≈ 150 Mo)
+  ptt_key: 163                   # touche d'alternat (163 = Ctrl droit, 0 = aucune)
+  joystick:                      # joystick et bouton d'alternat (bouton « Détecter » dans la page)
+  joystick_button:
+  instr_key: 0                   # touche pour parler à l'instructeur (interphone), 0 = aucune
+  instr_joystick:                # joystick et bouton pour l'instructeur (bouton « Détecter » dans la page)
+  instr_joystick_button:
+  confirm: false                 # true : ce qui a été compris s'affiche dans la zone de saisie, tu valides avec Émettre
+  corrections: ""                # tes corrections, une par ligne « entendu = correct » (plus simple depuis la page)
+
+crew:
+  copilot: true                  # « Copilote, rentre le train » : le copilote agit sur l'avion (liste fermée d'actions)
+  cabin: true                    # annonces du chef de cabine
+  traffic: true                  # d'autres avions parlent sur la fréquence
+  checklists: true               # check-lists lues par le copilote (false : aucune)
+  checklist_read_all: false      # check-lists : lire aussi ce que X-Plane confirme déjà (sinon coché sans être lu)
+  checklist_atc_volume: 50       # volume du contrôle et du trafic pendant une check-list (%)
+  pushback_cmd: ""               # repoussage lancé quand le Sol l'approuve : BetterPushback/start, sim/ground_ops/pushback_straight, ou vide
+  pushback_stop_cmd: ""          # arrêt : BetterPushback/stop, sim/ground_ops/pushback_stop
+  commands: ""                   # commandes propres à l'avion, une par ligne : « volets_plus = commande » ou « action = dataref=valeur »

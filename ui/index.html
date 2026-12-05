@@ -1,0 +1,1470 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ATC IA — Poste de communication</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --panel2: #1c232d; --line: #2a3340; --text: #e6edf3; --dim: #8b98a8;
+    --atc: #5fd0c5; --pilot: #f0c674; --instr: #c39bff; --radar: #ff9e64; --err: #ff6b6b; --ok: #6bd968;
+    --accent: #3b82f6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 15px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 14px; padding: 8px 14px; background: var(--panel);
+    border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header .brand { font-weight: 700; letter-spacing: .5px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--err); display: inline-block; margin-right: 6px; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+  .chip { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 3px 9px;
+    font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chip b { color: var(--atc); font-weight: 600; }
+  .chip.warn { border-color: var(--err); color: var(--err); }
+  nav { display: flex; gap: 4px; margin-left: auto; }
+  nav button { display: inline-flex; align-items: center; gap: 6px; }
+  svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  nav button.gear { padding-left: 8px; padding-right: 8px; }
+  .ptt.cop { border-color: #8b6cf0; }
+  .ptt.cop.on, .ptt.cop.listening { background: #2d2346; border-color: #b39bff; color: #fff; }
+  .toseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .toseg button { background: transparent; color: var(--dim); border: 0; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; min-height: 32px; }
+  .toseg button.on { color: #fff; background: #1d3a66; }
+  .toseg button.on[data-to="marcel"] { background: #2d2346; } .toseg button.on[data-to="instr"] { background: #3a2a17; }
+  .tobar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; font-size: 13px; color: var(--dim); }
+  #radioInput.t-marcel { border-color: #8b6cf0; } #radioInput.t-instr { border-color: #d9893b; }
+  .quick.t-marcel button { border-color: #6b55c4; } .quick.t-instr button { border-color: #a86a2c; }
+  #roulage { display: none; padding: 16px; overflow: auto; }
+  #roulage.active { display: block; }
+  #roulageHost { max-width: 980px; margin: 0 auto; }
+  .taxicard.big #taxiMap { width: 100%; height: 62vh; }
+  .taxicard.big .taxidist { font-size: 34px; }
+  .ess { display: grid; gap: 14px; }
+  .esshead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+  .esshead h2 { margin: 2px 0 0; font-size: 24px; }
+  .eyebrow { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+  .essgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+  .esscard { display: flex; flex-direction: column; gap: 8px; }
+  .lbl { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--dim); }
+  .lbl svg.ic { color: #7fb0ff; }
+  .bigname { font-size: 18px !important; font-weight: 600; }
+  .modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 8px; }
+  .modes button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: var(--bg); border: 1px solid var(--line);
+                  color: var(--text); border-radius: 10px; padding: 12px 14px; font: inherit; cursor: pointer; min-height: 60px; }
+  .modes button.on { background: #1c2a40; border-color: var(--accent); }
+  .modes button span { font-size: 13px; color: var(--dim); }
+  .advtoggle { display: flex; align-items: center; gap: 10px; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+               padding: 14px 16px; color: var(--text); font: inherit; cursor: pointer; min-height: 52px; text-align: left; }
+  .advtoggle .note { margin: 0; flex: 1; }
+  .advtoggle svg.ic { color: #7fb0ff; }
+  #adv { display: grid; gap: 10px; }
+  .card.fold { padding: 0; }
+  .foldhead { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; color: var(--text); font: inherit;
+              text-align: left; padding: 12px 14px; cursor: pointer; min-height: 52px; }
+  .foldhead svg.ic { color: #7fb0ff; }
+  .foldhead b { font-size: 15px; } .foldhead .sum { flex: 1; font-size: 13px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .foldhead .arr { color: var(--dim); font-size: 18px; }
+  .foldbody { padding: 0 14px 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+  nav button { background: transparent; color: var(--dim); border: 1px solid transparent; border-radius: 6px;
+    padding: 6px 14px; font-size: 15px; cursor: pointer; }
+  nav button.active { color: var(--text); background: var(--panel2); border-color: var(--line); }
+  main { flex: 1; min-height: 0; }
+  .tab { display: none; height: 100%; }
+  .tab.active { display: grid; }
+  #radio, #instr { grid-template-columns: 1fr 330px; }
+  .col { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  .side { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+  .log { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .msg { display: grid; grid-template-columns: 50px 104px 1fr; gap: 8px; align-items: baseline; }
+  .msg .t { color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .msg .who { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; }
+  .msg .txt { white-space: pre-wrap; word-break: break-word; }
+  .r-atc .who, .r-atc .txt { color: var(--atc); }
+  .r-pilot .who, .r-pilot .txt { color: var(--pilot); }
+  .r-instructor .who { color: var(--instr); } .r-instructor .txt { color: #e3d4ff; }
+  .r-question .who { color: var(--instr); } .r-question .txt { color: var(--pilot); font-style: italic; }
+  .r-radar .who, .r-radar .txt { color: var(--radar); font-size: 13px; }
+  .r-radio .who, .r-radio .txt, .r-system .who, .r-system .txt { color: var(--dim); font-size: 13px; }
+  .r-error .who, .r-error .txt { color: var(--err); }
+  .r-crew .who { color: #7ee0a1; } .r-crew .txt { color: #c9f5d8; }
+  .r-intercom .who { color: #7ee0a1; } .r-intercom .txt { color: var(--pilot); font-style: italic; }
+  .r-traffic .who, .r-traffic .txt { color: #7d8a99; font-size: 13px; }
+  .cptests { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 10px; align-items: center; font-size: 13px; margin-top: 8px; }
+  .cptests .res { width: 18px; text-align: center; font-weight: 700; }
+  .msg.big { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .composer { border-top: 1px solid var(--line); padding: 10px 14px; background: var(--panel); }
+  .quick { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .quick button, .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+  .quick button:hover, .btn:hover { border-color: var(--accent); }
+  .btn.small { padding: 2px 8px; font-size: 12px; }
+  .cllists { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .cllists .btn.done { border-color: #3fb950; color: #3fb950; }
+  .cllists .btn.forgot { border-color: #f85149; color: #f85149; }
+  .clitems { margin: 6px 0 8px 18px; padding: 0; font-family: ui-monospace, monospace; font-size: 13px; }
+  .clitems li { margin: 2px 0; }
+  .clitems li .r { float: right; margin-left: 12px; }
+  .clitems li.auto, .clitems li.ok { color: #3fb950; }
+  .clitems li.ecart { color: #f0883e; }
+  .clitems li.cur { font-weight: 700; color: var(--text); }
+  .clitems li .x { display: block; clear: both; font-family: system-ui, sans-serif; font-weight: 400; font-size: 0.9em; color: var(--muted, #9aa4b2); margin-top: 2px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: white; font-weight: 600; }
+  .row { display: flex; gap: 8px; }
+  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 8px 10px; font-size: 15px; width: 100%; font-family: inherit; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); }
+  .freqs { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .freq { text-align: left; background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 8px; cursor: pointer; }
+  .freq small { display: block; color: var(--dim); font-size: 11px; }
+  .freq.cur { border-color: var(--atc); box-shadow: inset 0 0 0 1px var(--atc); }
+  .freq span { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; }
+  .kv div:nth-child(odd) { color: var(--dim); }
+  .ticks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .tick { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
+  .tick.yes { border-color: var(--ok); color: var(--ok); }
+  .chip.busy { border-color: var(--accent); color: #bcd3ff; }
+  .ptt { width: 100%; margin-top: 8px; padding: 14px; font-size: 16px; font-weight: 700; border-radius: 10px;
+    border: 2px solid var(--line); background: var(--panel2); color: var(--text); cursor: pointer; user-select: none;
+    -webkit-user-select: none; touch-action: none; }
+  .ptt.on { background: #5a1d1d; border-color: var(--err); color: #fff; }
+  .ptt.wait { background: #1d2f5a; border-color: var(--accent); }
+  .chip.hide { display: none; }
+  /* type des messages ATC */
+  .badge { display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .4px; padding: 1px 6px;
+    border-radius: 4px; margin-right: 6px; vertical-align: 1px; border: 1px solid; }
+  .b-collationner { color: #ffb347; border-color: #ffb347; background: #3a2a12; }
+  .b-info { color: #7fb2ff; border-color: #7fb2ff; background: #16233a; }
+  .b-correction { color: var(--err); border-color: var(--err); background: #3a1717; }
+  .b-correct { color: var(--ok); border-color: var(--ok); background: #15301a; }
+  .msg.k-collationner .txt b { color: #ffd08a; }
+  .msg.k-correction .txt { color: #ffb0b0; }
+  /* souffleur : phrase à transmettre */
+  .prompt { display: none; margin-bottom: 8px; border: 1px solid var(--line); border-left: 4px solid #7fb2ff;
+    border-radius: 8px; background: var(--panel2); padding: 8px 10px; cursor: pointer; }
+  .prompt.show { display: block; }
+  .prompt.k-collationner { border-left-color: #ffb347; }
+  .prompt.k-correction { border-left-color: var(--err); }
+  .prompt.done { opacity: .55; }
+  .prompt .lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; color: var(--instr); }
+  .prompt .say { font-size: 15px; color: var(--text); margin: 2px 0 4px; }
+  .prompt .next { font-size: 13px; color: var(--dim); }
+  .prompt:hover { border-color: var(--accent); }
+  /* halo vert pendant que le micro écoute (intensité = volume de la voix) */
+  #radioSend, .ptt { transition: box-shadow .12s ease-out; }
+  .ptts { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+  .ptt.instr { border-color: #6b4fa0; }
+  .ptt.instr.on { background: #3b2560; border-color: var(--instr); }
+  .listening.to-instr { box-shadow: 0 0 0 calc(2px + var(--lvl, 0) * 10px) rgba(195, 155, 255, calc(.35 + var(--lvl, 0) * .55)) !important;
+    border-color: var(--instr) !important; }
+  .stat { font-size: 28px; font-weight: 700; }
+  .hist { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  .hist td { padding: 3px 4px; border-top: 1px solid var(--line); }
+  .hist td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  .taxicard { display: none; }
+  .taxicard.show { display: block; border-color: #ffd34d; }
+  .taxirow { display: flex; align-items: center; gap: 14px; }
+  .taxirow svg { flex: none; transition: transform .4s ease-out; }
+  #taxiArrow path { transition: fill .3s; }
+  .taxicard.soon { border-color: #ff9f40; }
+  .taxicard.now { border-color: #ff5d5d; }
+  .taxinext { font-weight: 700; margin-top: 6px; }
+  .taxicard.soon .taxinext { color: #ffb067; }
+  .taxicard.now .taxinext { color: #ff7a7a; }
+  .taxidist { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .taxiwarn { color: var(--radar); font-size: 13px; margin-top: 6px; }
+  .taxiinstr { font-size: 19px; font-weight: 700; margin-top: 8px; line-height: 1.3; }
+  .taximapwrap { position: relative; margin-top: 8px; }
+  #taxiMap { width: 100%; max-width: 420px; display: block; background: #0d1117; border: 1px solid #2a3340; border-radius: 8px; }
+  #taxiMap text { font: 700 15px system-ui, sans-serif; fill: #e6edf3; paint-order: stroke; stroke: #0d1117; stroke-width: 4px; }
+  .taxiorient { position: absolute; top: 6px; right: 8px; font-size: 12px; background: #0d1117cc; padding: 2px 6px; border-radius: 6px; }
+  .listening { box-shadow: 0 0 0 calc(2px + var(--lvl, 0) * 10px) rgba(107, 217, 104, calc(.35 + var(--lvl, 0) * .55)) !important;
+    border-color: var(--ok) !important; }
+  .newmsg { position: sticky; bottom: 4px; align-self: center; display: none; background: var(--accent); color: #fff;
+    border: none; border-radius: 999px; padding: 4px 12px; cursor: pointer; font-size: 13px; }
+  .newmsg.show { display: block; }
+  .voicerow { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+  .catalog { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin: 8px 0; }
+  .banner { background: #3a1d1d; border: 1px solid var(--err); color: #ffd6d6; padding: 10px 14px; display: none; }
+  .banner.show { display: block; }
+  #config { display: none; overflow-y: auto; }
+  #config.active { display: block; }
+  .cfg { max-width: 920px; margin: 0 auto; padding: 16px; display: grid; gap: 14px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+  label { display: block; font-size: 13px; color: var(--dim); }
+  label > input, label > select { margin-top: 4px; color: var(--text); }
+  .check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; }
+  .check input { width: auto; }
+  .note { color: var(--dim); font-size: 13px; }
+  .savebar { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; display: flex; gap: 10px; align-items: center; }
+  @media (max-width: 860px) {
+    #radio, #instr { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+    .col { border-right: none; min-height: 60vh; }
+    .side { border-top: 1px solid var(--line); }
+    .grid2 { grid-template-columns: 1fr; }
+    .msg { grid-template-columns: 44px 92px 1fr; } .msg .who { font-size: 11px; }
+  }
+.vdgs{background:#050505;border:2px solid #333;border-radius:6px;padding:8px 12px;margin:6px 0 10px;text-align:center;font-family:monospace}
+.vdgs-name{color:#ffd34d;font-weight:bold;letter-spacing:2px}
+.vdgs-body{display:flex;justify-content:space-between;align-items:center;font-size:28px;color:#fff;margin:4px 0}
+.vdgs-arrow{color:#ffd34d;font-size:30px}
+.vdgs-main{flex:1}
+.vdgs-bar{height:8px;background:#1d2a1f;border-radius:4px;overflow:hidden}
+.vdgs-bar div{height:100%;background:#3fd65a}
+.vdgs.stop .vdgs-main{color:#ff4040;font-weight:bold}
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">ATC IA <small id="version" style="color:var(--dim);font-weight:400"></small></span>
+  <span class="chip"><span id="dot" class="dot"></span><span id="conn">X-Plane déconnecté</span></span>
+  <span class="chip" id="flightChip">—</span>
+  <span class="chip">COM1 <b id="com1">—</b> <span id="stationName"></span></span>
+  <span class="chip" id="xpdrChip">XPDR —</span>
+  <span class="chip" id="phaseChip">—</span>
+  <span class="chip" id="costChip" title="Coût estimé de l'IA depuis le lancement (prix plein tarif ; environ moitié moins la nuit)" style="display:none"></span>
+  <span class="chip busy hide" id="busyChip">…</span>
+  <nav>
+    <button data-tab="radio" class="active" title="Radio"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 12v10M8 22h8"/><path d="M8.5 8.5a5 5 0 0 1 7 0M5.5 5.5a9 9 0 0 1 13 0"/><circle cx="12" cy="11" r="1"/></svg><span>Radio</span></button>
+    <button data-tab="roulage" title="Roulage : plan en grand"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a4 4 0 0 0 0-8H9a4 4 0 0 1 0-8h7"/></svg><span>Roulage</span></button>
+    <button data-tab="instr" title="Instructeur"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg><span>Instructeur</span></button>
+    <button data-tab="config" class="gear" title="Configuration" aria-label="Configuration"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
+  </nav>
+</header>
+<div id="banner" class="banner"></div>
+<main>
+  <!-- ======================= RADIO ======================= -->
+  <section id="radio" class="tab active">
+    <div class="col">
+      <div class="log" id="radioLog"></div>
+      <button class="newmsg" id="radioNew" type="button">↓ nouveaux messages</button>
+      <div class="composer">
+        <div class="prompt" id="prompt" title="Clique pour mettre la phrase dans la zone de saisie">
+          <div class="lbl" id="promptLbl">À répondre</div>
+          <div class="say" id="promptSay"></div>
+          <div class="next" id="promptNext"></div>
+        </div>
+        <div class="tobar"><span>Réponses prêtes</span>
+          <span class="toseg" id="toSeg" role="group" aria-label="À qui j'écris">
+            <button type="button" data-to="radio" class="on">Radio</button><button type="button" data-to="marcel" id="toMarcel">Marcel</button><button type="button" data-to="instr">Instructeur</button>
+          </span></div>
+        <div class="quick" id="quickRadio"></div>
+        <div class="row">
+          <input id="radioInput" placeholder="Message radio… (Entrée pour émettre)" autocomplete="off">
+          <button class="btn" id="replayBtn" title="Réentendre le dernier message du contrôleur">🔁</button>
+          <button class="btn" id="newFlightBtn" title="Nouveau vol : efface la conversation (page et bandeau) et remet le vol à zéro. Le journal.txt garde tout.">🆕 Nouveau vol</button>
+          <button class="btn primary" id="radioSend">Émettre</button>
+        </div>
+        <div class="ptts" id="ptts" style="display:none">
+          <button class="ptt" id="pttBtn" type="button">🎙 Maintenir pour parler</button>
+          <button class="ptt cop" id="pttCop" type="button" title="Interphone : seul le copilote t'entend (avion éteint aussi)">🎧 Interphone</button>
+          <button class="ptt instr" id="pttInstr" type="button" title="Seul l'instructeur t'entend">🎓 Instructeur</button>
+        </div>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card" id="crewCard"><h3>Instructeur et copilote</h3>
+        <div class="row">
+          <button class="btn" id="coachPause" type="button" title="L'instructeur se tait et garde ses remarques pour le débriefing">⏸ Pause</button>
+          <button class="btn" id="coachVoice" type="button" title="À voix haute ou seulement par écrit">🔊 Voix</button>
+        </div>
+        <div class="note" id="dutiesInfo" style="margin:8px 0 0"></div>
+      </div>
+      <div class="card" id="clCard" hidden><h3>Check-lists</h3>
+        <div class="cllists" id="clLists"></div>
+        <div id="clRun" hidden>
+          <div class="clhead"><b id="clName"></b> <span class="note" id="clState"></span></div>
+          <ol class="clitems" id="clItems"></ol>
+          <div class="row">
+            <button class="btn" type="button" id="clTick" title="Coche l'élément lu sans répondre à la voix">✓ Coché</button>
+            <button class="btn" type="button" id="clResume">▶ Reprendre</button>
+            <button class="btn" type="button" id="clStop">✕ Arrêter</button>
+          </div>
+        </div>
+        <p class="note">« Copilote, before takeoff checklist » : il fait son flow, puis lit. Réponds à la voix (« ON », « checked »…). En vert : déjà confirmé par X-Plane.</p>
+      </div>
+      <div class="card taxicard" id="taxiCard"><h3 style="display:flex;align-items:center;justify-content:space-between">Guidage au sol
+        <span class="row"><button type="button" class="btn small" id="taxiBig" title="Plan en grand (onglet Roulage)">Agrandir</button>
+        <button type="button" class="btn small" id="xpMapBtn" title="Afficher ou masquer le plan de roulage dans X-Plane">Plan dans X-Plane</button></span></h3>
+        <div id="vdgs" class="vdgs" hidden>
+          <div class="vdgs-name" id="vdgsName"></div>
+          <div class="vdgs-body"><span id="vdgsLeft" class="vdgs-arrow">◄</span><span id="vdgsMain" class="vdgs-main"></span><span id="vdgsRight" class="vdgs-arrow">►</span></div>
+          <div class="vdgs-bar"><div id="vdgsBar"></div></div>
+        </div>
+        <div class="taxirow">
+          <svg id="taxiArrow" width="72" height="72" viewBox="-36 -36 72 72" aria-hidden="true">
+            <circle r="34" fill="none" stroke="#2a3340" stroke-width="2"/>
+            <path d="M0,-28 L14,0 L5,0 L5,24 L-5,24 L-5,0 L-14,0 Z" fill="#ffd34d"/>
+          </svg>
+          <div>
+            <div class="taxidist" id="taxiDist">—</div>
+            <div id="taxiTurn" class="note" style="margin:0"></div>
+          </div>
+        </div>
+        <div id="taxiInstr" class="taxiinstr"></div>
+        <div id="taxiNext" class="taxinext"></div>
+        <div class="taximapwrap">
+          <svg id="taxiMap" viewBox="-160 -200 320 260" aria-label="Plan de roulage autour de l'avion"></svg>
+          <label class="check taxiorient"><input type="checkbox" id="taxiNorth"> Nord en haut</label>
+        </div>
+        <div id="taxiTo" style="margin-top:8px"></div>
+        <div id="taxiVia" class="note" style="margin:2px 0 0"></div>
+        <div id="taxiWarn" class="taxiwarn"></div>
+      </div>
+      <div class="card"><h3>Fréquences</h3><div class="freqs" id="freqs"></div>
+        <div class="row" style="margin-top:8px">
+          <input id="freqInput" placeholder="121.800" inputmode="decimal">
+          <button class="btn" id="freqSet">Régler COM1</button>
+        </div>
+      </div>
+      <div class="card" id="incCard" style="display:none;border-color:var(--err)"><h3 style="color:var(--err)">Incident en cours</h3>
+        <div id="incList" class="note" style="color:#ffd6d6"></div>
+        <p class="note" style="margin:6px 0 0">Suis les instructions du contrôleur pour régulariser la situation.</p>
+      </div>
+      <div class="card"><h3>Autorisations en cours</h3>
+        <div class="kv" id="clr"></div>
+        <div class="ticks" id="ticks"></div>
+      </div>
+      <div class="card"><h3>Avion</h3><div class="kv" id="ac"></div></div>
+    </div>
+  </section>
+
+  <!-- ===================== INSTRUCTEUR ===================== -->
+  <section id="roulage" class="tab">
+    <div id="roulageHost"><p class="note" id="roulageEmpty">Le plan apparaît ici en grand dès que le Sol donne un roulage (ou à l'arrivée, vers le poste).</p></div>
+  </section>
+  <section id="instr" class="tab">
+    <div class="col">
+      <div class="log" id="instrLog"></div>
+      <button class="newmsg" id="instrNew" type="button">↓ nouveaux messages</button>
+      <div class="composer">
+        <div class="quick" id="quickInstr"></div>
+        <div class="row">
+          <input id="instrInput" placeholder="Ta question à l'instructeur… (Entrée pour envoyer)" autocomplete="off">
+          <button class="btn primary" id="instrSend">Demander</button>
+        </div>
+        <button class="ptt instr" id="pttInstr2" type="button" style="display:none">🎓 Maintenir pour parler à l'instructeur</button>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card"><h3>Vitesse d'approche</h3>
+        <p class="note" style="margin:0 0 8px">Vref lue au FMC (APPROACH REF) + 5 kt minimum.</p>
+        <div class="row"><input id="vappInput" placeholder="150" inputmode="numeric">
+          <button class="btn" id="vappSet">Valider</button></div>
+        <p class="note" id="vappNow" style="margin:8px 0 0"></p>
+      </div>
+      <div class="card"><h3>Radio de ce vol</h3>
+        <div class="stat" id="radioScore">—</div>
+        <p class="note" id="radioDetail" style="margin:4px 0 0">collationnements justes du premier coup</p>
+      </div>
+      <div class="card"><h3>Mes derniers vols</h3>
+        <p class="note" id="histNone" style="margin:0">Le bilan radio de chaque vol s'affiche ici après le débriefing.</p>
+        <table class="hist" id="hist"></table>
+      </div>
+      <div class="card"><h3>Analyse</h3>
+        <p class="note" id="coachSummary" style="margin:0 0 10px">—</p>
+        <button class="btn" id="debriefBtn">Débriefing maintenant</button>
+      </div>
+      <div class="card"><h3>Ce qu'il surveille</h3>
+        <p class="note" style="margin:0">Phraséologie après chaque message radio · portes de stabilisation à 1000 et 500 ft ·
+        toucher (vario, axe, distance) · débriefing automatique à l'arrêt.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== CONFIGURATION ==================== -->
+  <section id="config" class="tab">
+    <form class="cfg" id="cfgForm" autocomplete="off">
+      <div class="ess" id="ess">
+        <div class="esshead"><div><div class="eyebrow">Avant le vol</div><h2>L'essentiel</h2></div>
+          <span class="note" style="margin:0">Tout le reste est dans « Réglages avancés », en bas</span></div>
+        <div class="essgrid">
+          <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>Vol</span><b id="essFlight" style="font-size:20px">—</b>
+            <span class="note" id="essFlightSub" style="margin:0"></span><a href="#" id="essFlightEdit">Modifier le plan de vol</a></div>
+          <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20a15 15 0 0 1 0-20z"/></svg>Langue du contrôle</span>
+            <span class="toseg" id="essLang"><button type="button" data-v="fr">Français</button><button type="button" data-v="en">Anglais</button></span>
+            <span class="note" id="essLangHelp" style="margin:0"></span></div>
+          <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M3 14h3v6H4a1 1 0 0 1-1-1z"/><path d="M21 14h-3v6h2a1 1 0 0 0 1-1z"/></svg>Copilote</span>
+            <input name="crew.copilot_name" class="bigname" placeholder="Marcel" maxlength="20" aria-label="Prénom du copilote">
+            <label class="check"><input type="checkbox" name="crew.copilot"> À bord (radio, check-lists, actions)</label></div>
+          <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Chef de cabine</span>
+            <input name="crew.cabin_name" class="bigname" placeholder="Hina" maxlength="20" aria-label="Prénom du chef de cabine">
+            <label class="check"><input type="checkbox" name="crew.cabin"> Annonces cabine</label></div>
+        </div>
+        <div class="card"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><circle cx="17" cy="9" r="3"/><path d="M16 14a6 6 0 0 1 6 6"/></svg>Qui est avec moi dans le cockpit</span>
+          <div class="modes" id="essModes">
+            <button type="button" data-m="solo"><b>Seul</b><span>je fais tout, personne ne me corrige</span></button>
+            <button type="button" data-m="instr"><b>Avec l'instructeur</b><span>il corrige ma phraséologie et débriefe</span></button>
+            <button type="button" data-m="both"><b>Instructeur + copilote</b><span id="essBothHelp">le copilote fait la radio, l'instructeur observe</span></button>
+          </div></div>
+        <button type="button" class="advtoggle" id="advToggle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><b>Réglages avancés</b>
+          <span class="note">· vol, IA, voix, micro, X-Plane, SimBrief, copilote, débogage</span><span id="advArrow">+</span></button>
+        <div id="adv" hidden></div>
+      </div>
+      <div class="card"><h3>Vol</h3>
+        <div class="grid2">
+          <label>Indicatif prononcé <small>(utilisé à la radio par tout le monde)</small><input name="flight.callsign_spoken" placeholder="Tahiti 42"></label>
+          <label>Indicatif OACI<input name="flight.callsign_icao" placeholder="THT42"></label>
+          <label>Départ (OACI)<input name="flight.origin" placeholder="LFPG" maxlength="4"></label>
+          <label>Destination (OACI)<input name="flight.destination" placeholder="KLAX" maxlength="4"></label>
+          <label>Avion<input name="flight.aircraft" placeholder="B789"></label>
+          <label>Niveau de croisière (ft)<input name="flight.cruise_ft" type="number" step="1000" placeholder="37000"></label>
+          <label>Piste de départ prévue<input name="flight.origin_rwy" placeholder="27L"></label>
+          <label>Piste d'arrivée prévue<input name="flight.destination_rwy" placeholder="24R"></label>
+          <label>Dégagement<input name="flight.alternate" placeholder="KONT"></label>
+        </div>
+        <label style="margin-top:10px">Route<input name="flight.route" placeholder="OPALE UL612 ... DCT"></label>
+        <div class="voicerow" style="margin-top:10px">
+          <label>Plan de vol X-Plane (.fms)<select id="fmsList"><option value="">— choisir un fichier —</option></select></label>
+          <button type="button" class="btn" id="fmsImport">Importer</button>
+        </div>
+        <p class="note" id="fmsMsg"></p>
+      </div>
+
+      <div class="card"><h3>SimBrief</h3>
+        <div class="row" style="align-items:end">
+          <label style="flex:1">Nom d'utilisateur SimBrief<input name="simbrief.username"></label>
+          <button type="button" class="btn" id="sbImport">Importer mon dernier plan</button>
+        </div>
+        <label class="check" style="margin-top:8px"><input type="checkbox" name="simbrief.auto_load"> Charger automatiquement au démarrage</label>
+        <p class="note" id="sbMsg"></p>
+      </div>
+
+      <div class="card"><h3>Intelligence artificielle</h3>
+        <div class="grid2">
+          <label>Fournisseur
+            <select id="preset">
+              <option value="claude">Claude (Anthropic)</option>
+              <option value="deepseek">DeepSeek</option>
+              <option value="openai-other">Autre API format OpenAI (Mistral, OpenAI…)</option>
+              <option value="ollama">Ollama (local, gratuit)</option>
+              <option value="mock">Test sans IA</option>
+            </select>
+          </label>
+          <label>Modèle<input name="llm.model"></label>
+          <label id="baseUrlL">Adresse de l'API<input name="llm.base_url" placeholder="https://api.deepseek.com"></label>
+          <label id="keyL">Clé API<input name="llm.api_key" type="password" placeholder="colle ta clé ici"></label>
+          <label id="ollamaModelL">Modèle Ollama<input name="llm.ollama_model"></label>
+          <label>Langue radio
+            <select name="atc.language"><option value="fr">Français (DGAC)</option><option value="en">Anglais (OACI)</option></select>
+          </label>
+        </div>
+        <input type="hidden" name="llm.provider">
+        <p class="note" id="keyNote"></p>
+        <label class="check"><input type="checkbox" name="atc.strict_frequency"> L'ATC ne répond que sur la bonne fréquence COM1</label>
+        <label class="check"><input type="checkbox" name="atc.force_planned_runway"> Imposer ma piste prévue, même avec du vent arrière</label>
+        <label class="check"><input type="checkbox" name="atc.taxi_guidance"> Guidage au sol (onglet Radio et X-Plane) : itinéraire figé, consigne en clair, plan autour de l'avion, vers le point d'arrêt puis vers le parking</label>
+        <label class="check"><input type="checkbox" name="atc.strict_charts"> Le contrôle s'en tient aux altitudes des cartes (WAKER 6000 = 6000 ft) : pas d'annulation de contrainte ni de caps radar avant le dernier point de l'arrivée</label>
+        <label class="check"><input type="checkbox" name="atc.copilot_ask"> Le copilote demande mon accord avant chaque appel au contrôle (clairance, repoussage, roulage, prêt au départ, changement de fréquence). Les collationnements restent automatiques.</label>
+        <label class="check"><input type="checkbox" name="atc.taxi_callouts"> Annonces du copilote pendant le roulage (« Prochaine à gauche sur DD », piste à traverser, point d'arrêt)</label>
+        <label class="check"><input type="checkbox" name="atc.atis_ia"> L'IA diffuse l'ATIS (sinon : l'ATIS de X-Plane ; mets alors la radio de X-Plane au-dessus de 0)</label>
+      </div>
+
+      <div class="card"><h3>Instructeur</h3>
+        <div class="grid2">
+          <label class="check"><input type="checkbox" name="instructor.enabled"> Instructeur activé</label>
+          <label class="check"><input type="checkbox" name="instructor.phraseology"> Corriger ma phraséologie</label>
+          <label class="check"><input type="checkbox" name="instructor.speak"> L'instructeur parle (corrections, réponses, portes, toucher, débriefing)</label>
+          <label class="check"><input type="checkbox" name="instructor.prompter"> Souffleur : afficher la phrase à transmettre après chaque message ATC</label>
+          <label>Vitesses maximales des volets (plaquette de l'avion)
+            <input name="instructor.flap_limits" placeholder="1 = 250, 5 = 230, 15 = 215, 20 = 210, 25 = 180, 30 = 170">
+          </label>
+          <label>Quand afficher la phrase
+            <select name="instructor.prompter_mode">
+              <option value="toujours">Tout de suite (débutant)</option>
+              <option value="delai">Après 10 secondes sans réponse (je cherche d'abord)</option>
+              <option value="erreur">Seulement après une erreur (le contrôleur me corrige)</option>
+            </select>
+          </label>
+          <label>Vapp par défaut (kt)<input name="instructor.vapp_kt" type="number" placeholder="150"></label>
+        </div>
+      </div>
+
+      <div class="card"><h3>Voix</h3>
+        <div class="grid2">
+          <label class="check"><input type="checkbox" name="voice.tts_enabled"> Voix activées</label>
+          <label class="check"><input type="checkbox" name="voice.radio_effect"> Effet radio sur l'ATC (grésillement)</label>
+          <label class="check"><input type="checkbox" name="voice.per_station"> Une voix différente par position (Prévol, Sol, Tour…)</label>
+          <label>Vitesse de parole (-10 à 10)<input name="voice.rate" type="number" min="-10" max="10"></label>
+        </div>
+        <div class="voicerow" style="margin-top:10px">
+          <label>Voix ATC en français<select name="voice.atc_fr" class="voiceSel" data-lang="fr"></select></label>
+          <button type="button" class="btn vtest" data-for="voice.atc_fr" data-radio="1">▶ Tester</button>
+        </div>
+        <div class="voicerow" style="margin-top:8px">
+          <label>Voix ATC en anglais<select name="voice.atc_en" class="voiceSel" data-lang="en"></select></label>
+          <button type="button" class="btn vtest" data-for="voice.atc_en" data-radio="1">▶ Tester</button>
+        </div>
+        <div class="voicerow" style="margin-top:8px">
+          <label>Voix de l'instructeur<select name="voice.instructor" class="voiceSel" data-lang="fr"></select></label>
+          <button type="button" class="btn vtest" data-for="voice.instructor" data-radio="0">▶ Tester</button>
+        </div>
+        <p class="note" id="voiceNote">« Automatique » : Paul pour l'ATC, Julie pour l'instructeur (ou une voix Piper si installée).</p>
+        <h3 style="margin-top:14px">Voix Piper (plus naturelles, gratuites, sur ton PC)</h3>
+        <p class="note" id="piperState">—</p>
+        <div class="catalog" id="catalog"></div>
+        <button type="button" class="btn" id="piperInstall">Télécharger les voix cochées</button>
+        <p class="note">Sources officielles uniquement (Piper sur GitHub, voix sur Hugging Face), en https. Environ 60 Mo par voix ; l'avancement s'affiche dans l'onglet Radio.</p>
+      </div>
+
+      <div class="card"><h3>Micro (parler au lieu d'écrire)</h3>
+        <label class="check"><input type="checkbox" name="mic.enabled"> Parler au micro</label>
+        <label style="margin-top:8px">Reconnaissance vocale
+          <select name="mic.engine">
+            <option value="deepseek">DeepSeek, en ligne avec ta clé (conseillé : rapide, ne charge pas ton PC, ≈ 0,0001 $ par phrase)</option>
+            <option value="local">Whisper local, sur ton PC (sans Internet, demande un processeur récent)</option>
+          </select>
+        </label>
+        <p class="note" id="micState">—</p>
+        <div class="voicerow" id="localRow">
+          <label>Modèle Whisper local<select name="mic.model"><option value="small">small — ≈ 470 Mo, précis (conseillé)</option><option value="base">base — ≈ 150 Mo, rapide</option></select></label>
+          <button type="button" class="btn" id="whisperInstall">Installer Whisper</button>
+        </div>
+        <div class="grid2" style="margin-top:10px">
+          <label>Touche d'alternat (clavier)
+            <select name="mic.ptt_key">
+              <option value="0">Aucune</option><option value="163">Ctrl droit</option><option value="165">Alt Gr / Alt droit</option>
+              <option value="161">Maj droite</option><option value="20">Verr. Maj</option><option value="123">F12</option>
+              <option value="122">F11</option><option value="45">Inser</option><option value="19">Pause</option>
+            </select>
+          </label>
+          <div>
+            <label>Bouton du joystick</label>
+            <div class="row" style="margin-top:4px">
+              <span class="chip" id="joyInfo" style="flex:1">aucun</span>
+              <button type="button" class="btn" id="joyLearn">Détecter</button>
+              <button type="button" class="btn" id="joyClear">✕</button>
+            </div>
+            <input type="hidden" name="mic.joystick"><input type="hidden" name="mic.joystick_button">
+          </div>
+        </div>
+        <div class="grid2" style="margin-top:10px">
+          <label>Touche pour parler à l'instructeur (interphone)
+            <select name="mic.instr_key">
+              <option value="0">Aucune</option><option value="163">Ctrl droit</option><option value="165">Alt Gr / Alt droit</option>
+              <option value="161">Maj droite</option><option value="20">Verr. Maj</option><option value="123">F12</option>
+              <option value="122">F11</option><option value="45">Inser</option><option value="19">Pause</option>
+            </select>
+          </label>
+          <div>
+            <label>Bouton du joystick pour l'instructeur</label>
+            <div class="row" style="margin-top:4px">
+              <span class="chip" id="joyInfoI" style="flex:1">aucun</span>
+              <button type="button" class="btn" id="joyLearnI">Détecter</button>
+              <button type="button" class="btn" id="joyClearI">✕</button>
+            </div>
+            <input type="hidden" name="mic.instr_joystick"><input type="hidden" name="mic.instr_joystick_button">
+          </div>
+        </div>
+        <label class="check" style="margin-top:10px"><input type="checkbox" name="mic.confirm"> Vérifier avant d'émettre (ce qui a été compris s'affiche dans la zone de saisie : corrige si besoin puis Émettre)</label>
+        <label style="margin-top:10px">Mes corrections (une par ligne : <i>entendu = correct</i>)
+          <textarea name="mic.corrections" rows="3" maxlength="4000" placeholder="Taichi = Tahiti&#10;zéro six droit = zéro six droite"></textarea>
+        </label>
+        <p class="note">L'indicatif, les codes OACI (« Clax » → KLAX), « IFR », « Prévol » et « clairance » sont déjà corrigés automatiquement. Ajoute ici les mots que la reconnaissance comprend souvent mal chez toi : le journal affiche « entendu … » quand une correction a été faite.</p>
+        <p class="note">Maintiens l'alternat pendant que tu parles, puis relâche : ton message apparaît dans l'onglet Radio et part à l'ATC.
+          Commence par « Instructeur, … » pour poser une question à l'instructeur. Le micro utilisé est celui du PC où tourne le programme.</p>
+      </div>
+
+      <div class="card"><h3>Copilote et équipage</h3>
+        <label class="check"><input type="checkbox" name="crew.traffic"> Trafic fictif : d'autres avions parlent sur la fréquence</label>
+        <p class="note">Le copilote ne fait que des actions de cette liste, et refuse ce qui est dangereux (train rentré au sol…). Le Magknight peut ignorer certaines commandes standard d'X-Plane : avec X-Plane lancé et l'avion au sol, clique sur <b>Tester</b> pour savoir lesquelles marchent (✓) ou non (✗). Les tests de réglages (COM1, NAV1, transpondeur, pilote automatique) changent la valeur réglée dans l'avion.</p>
+        <div class="cptests" id="cpTests"></div>
+        <h4 style="margin:14px 0 6px">Check-lists</h4>
+        <label class="check"><input type="checkbox" name="crew.checklists"><span>Check-lists lues par le copilote (décoche pour ne plus en avoir, ni rappels ni points en moins). En vol : « Copilote, pas de check-lists pour ce vol ».</span></label>
+        <label>Volume du contrôle et du trafic pendant une check-list (%)<input name="crew.checklist_atc_volume" type="number" min="0" max="100" step="10" placeholder="50"></label>
+        <label class="check"><input type="checkbox" name="crew.checklist_read_all"><span>Lire aussi les éléments déjà confirmés par X-Plane (sinon ils sont cochés sans être lus, comme sur le vrai 787)</span></label>
+        <p class="note">Les listes sont dans le fichier checklists.yaml de ton dossier de données ATC-IA-donnees : tu peux les modifier (relance ATC IA ou enregistre la configuration).</p>
+        <h4 style="margin:14px 0 6px">Repoussage</h4>
+        <div class="grid2">
+          <label>Système de repoussage
+            <select id="pbPreset">
+              <option value="">Aucun (je le fais moi-même)</option>
+              <option value="BetterPushback/start|BetterPushback/stop">BetterPushback</option>
+              <option value="sim/ground_ops/pushback_straight|sim/ground_ops/pushback_stop">X-Plane (repoussage intégré)</option>
+              <option value="custom">Autre commande…</option>
+            </select></label>
+          <span></span>
+          <label>Commande de démarrage<input name="crew.pushback_cmd" maxlength="120" placeholder="BetterPushback/start"></label>
+          <label>Commande d'arrêt<input name="crew.pushback_stop_cmd" maxlength="120" placeholder="BetterPushback/stop"></label>
+        </div>
+        <p class="note">Quand le Sol approuve le repoussage, le copilote lance la commande ; desserre le frein de parking. « Copilote, stop repoussage » l'arrête.
+          <button type="button" class="btn" id="pbTest">Tester le repoussage</button> <button type="button" class="btn" id="pbStop">Arrêter</button></p>
+        <h4 style="margin:14px 0 6px">Commandes propres à l'avion</h4>
+        <textarea name="crew.commands" rows="4" maxlength="4000" placeholder="volets_plus = magknight/flaps_down&#10;volets_moins = magknight/flaps_up&#10;feux_anticollision_on = 787/lights/beacon=1"></textarea>
+        <p class="note">Si un test affiche ✗, remplace la commande : une ligne par action, « action = commande » ou « action = dataref=valeur ». Le nom de l'action est celui de la liste de tests ; pour les feux : feux_anticollision_on/off, feux_roulage_on/off, feux_atterrissage_on/off, feux_strobe_on/off. Trouve les commandes du Magknight avec le plugin DataRefTool (menu Plugins → DataRefTool → Commands) en actionnant l'interrupteur dans le cockpit.</p>
+      </div>
+
+      <div class="card"><h3>X-Plane</h3>
+        <label>Dossier X-Plane<input name="xplane.path" placeholder="D:/SteamLibrary/steamapps/common/X-Plane 11"></label>
+        <label style="margin-top:10px">Liaison avec X-Plane
+          <select name="xplane.link">
+            <option value="auto">Automatique (FlyWithLua sous Linux, réseau UDP sous Windows)</option>
+            <option value="flywithlua">FlyWithLua (fichiers, sans le réseau d'X-Plane)</option>
+            <option value="udp">Réseau UDP (port 49000)</option>
+          </select></label>
+        <p class="note">FlyWithLua : ATC IA installe lui-même le script atc_ia_liaison.lua. Choisis-le si X-Plane affiche « Échec de l'initialisation de la connectivité réseau UDP (RAKNET) » ou se ferme quand ATC IA démarre (X-Plane lancé par Proton sous Linux). Il faut FlyWithLua NG dans X-Plane.</p>
+        <div class="grid2" style="margin-top:10px">
+          <label>Adresse du PC X-Plane<input name="xplane.host"></label>
+          <label>Port UDP<input name="xplane.port" type="number"></label>
+        </div>
+        <p class="note">Bandeau dans X-Plane : les derniers messages du contrôleur, sur l'écran ou dans le casque VR (nécessite FlyWithLua).
+          <button type="button" class="btn" id="bannerInstall">Installer le bandeau dans X-Plane</button><br>
+          Ensuite dans X-Plane : Plugins → FlyWithLua → Reload all Lua script files, puis FlyWithLua Macros → « ATC IA : bandeau ». La commande FlyWithLua/ATC_IA/bandeau peut être associée à une touche ou un bouton.</p>
+        <p class="note">Page accessible depuis le réseau local : <span id="lanInfo"></span>. Le code d'accès et ces réglages se changent dans config.yaml.</p>
+      </div>
+
+      <div class="card"><h3>Débogage</h3>
+        <label class="check"><input type="checkbox" name="debug.finale"> Lignes ILS / finale toutes les 5 s (axe, plan, NAV1, station)</label>
+        <label class="check"><input type="checkbox" name="debug.radar"> Messages du radar à l'IA</label>
+        <label class="check"><input type="checkbox" name="debug.taxi"> Recalculs de l'itinéraire de roulage</label>
+        <p class="note">Ces lignes s'affichent alors sur la page et dans la console. Le fichier journal.txt les garde toujours.</p>
+      </div>
+
+      <div class="savebar">
+        <button type="submit" class="btn primary">Enregistrer et appliquer</button>
+        <span class="note" id="saveMsg"></span>
+      </div>
+    </form>
+  </section>
+</main>
+
+<script>
+"use strict";
+// Sécurité : tout le texte reçu (IA, METAR, SimBrief) est inséré avec textContent, jamais en HTML.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+// le code d'accès ne reste pas dans la barre d'adresse (il est gardé dans un cookie protégé)
+if (location.search.includes("t=")) history.replaceState(null, "", "/");
+
+let lastId = 0, epoch = null, status = {}, cfgLoaded = false, sawConfigError = false, micOn = false;
+fetch("/api/config").then(r => r.json()).then(c => { micOn = !!(c.mic && c.mic.enabled); }).catch(() => {});
+
+// ---------- onglets
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
+function showTab(name) {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("active", x.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x.id === name));
+  if (name === "config") { (cfgLoaded ? Promise.resolve() : loadConfig()).then(() => { loadVoices(); loadMic(); }); loadFms(); }
+  // onglet Roulage : la carte de guidage y passe en grand, et revient dans l'onglet Radio ensuite
+  const tc = $("taxiCard");
+  if (name === "roulage") { $("roulageHost").append(tc); tc.classList.add("big"); }
+  else if (tc.classList.contains("big")) { tc.classList.remove("big"); taxiHome.parent.insertBefore(tc, taxiHome.next); }
+  // en revenant sur un onglet, on affiche toujours les derniers messages
+  for (const id of ["radioLog", "instrLog"]) toBottom($(id));
+}
+const taxiHome = { parent: $("taxiCard").parentNode, next: $("taxiCard").nextSibling };
+function toBottom(box) {
+  box.scrollTop = box.scrollHeight;
+  const btn = $(box.id.replace("Log", "New")); if (btn) btn.classList.remove("show");
+}
+$("radioNew").onclick = () => toBottom($("radioLog"));
+$("instrNew").onclick = () => toBottom($("instrLog"));
+for (const id of ["radioLog", "instrLog"]) $(id).addEventListener("scroll", () => {
+  const b = $(id); if (b.scrollHeight - b.scrollTop - b.clientHeight < 60) $(id.replace("Log", "New")).classList.remove("show");
+});
+
+// ---------- envoi
+let sending = false, thinking = false;
+function lockSend() {
+  const locked = sending || thinking;
+  for (const id of ["radioSend", "instrSend"]) { $(id).disabled = locked; $(id).style.opacity = locked ? .5 : 1; }
+}
+async function send(text) {
+  if (!text || !text.trim() || sending || thinking) return;
+  sending = true; lockSend();
+  try {
+    await fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+  } finally {
+    // on attend que le programme ait pris le message en compte avant de débloquer
+    setTimeout(() => { sending = false; lockSend(); poll(); }, 700);
+  }
+}
+function bindInput(input, button, transform) {
+  const go = () => { const v = input.value.trim(); if (!v || sending || thinking) return; send(transform(v)); input.value = ""; };
+  button.onclick = go;
+  input.addEventListener("keydown", e => { if (e.key === "Enter") go(); });
+}
+// à qui j'écris : la radio (contrôle), le copilote (interphone, sans bruit) ou l'instructeur
+let chatTo = "radio", copName = "Marcel";
+function setChatTo(to) {
+  chatTo = to;
+  document.querySelectorAll("#toSeg button").forEach(b => b.classList.toggle("on", b.dataset.to === to));
+  $("radioInput").classList.toggle("t-marcel", to === "marcel"); $("radioInput").classList.toggle("t-instr", to === "instr");
+  $("quickRadio").classList.toggle("t-marcel", to === "marcel"); $("quickRadio").classList.toggle("t-instr", to === "instr");
+  $("radioInput").placeholder = to === "marcel" ? `Ordre à ${copName} (interphone, sans bruit)… (Entrée)` :
+    to === "instr" ? "Question à l'instructeur… (Entrée)" : "Message radio… (Entrée pour émettre)";
+  $("radioSend").textContent = to === "radio" ? "Émettre" : "Envoyer";
+  renderQuick();
+}
+document.querySelectorAll("#toSeg button").forEach(b => b.onclick = () => setChatTo(b.dataset.to));
+function applyCopName(n) {
+  copName = (n || "").trim() || "Marcel";
+  $("toMarcel").textContent = copName;
+  $("pttCop").textContent = "🎧 Interphone (" + copName + ")";
+  if (chatTo === "marcel") setChatTo("marcel");
+}
+fetch("/api/config").then(r => r.json()).then(c => applyCopName(c.crew && c.crew.copilot_name)).catch(() => {});
+bindInput($("radioInput"), $("radioSend"), v => {
+  if (v.startsWith("/")) return v;
+  if (chatTo === "instr") return "? " + v;
+  if (chatTo === "marcel") {
+    const low = v.toLowerCase();
+    return low.startsWith("copilote") || low.startsWith(copName.toLowerCase()) ? v : "Copilote, " + v;
+  }
+  return v;
+});
+bindInput($("instrInput"), $("instrSend"), v => "? " + v);
+bindInput($("freqInput"), $("freqSet"), v => "/freq " + v.replace(",", "."));
+bindInput($("vappInput"), $("vappSet"), v => "/vapp " + v);
+$("debriefBtn").onclick = () => send("/debrief");
+
+// ---------- alternat (bouton de la page)
+const ptt = $("pttBtn");
+let pttDown = false;
+const pttState = { radio: false, instructeur: false, copilote: false };
+const pttSet = (to, down) => {
+  if (pttState[to] === down) return; pttState[to] = down; pttDown = pttState.radio || pttState.instructeur || pttState.copilote;
+  fetch("/api/ptt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ down, to }) });
+};
+for (const [id, to] of [["pttBtn", "radio"], ["pttCop", "copilote"], ["pttInstr", "instructeur"], ["pttInstr2", "instructeur"]]) {
+  const b = $(id);
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add("on"); pttSet(to, true); });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => { b.classList.remove("on"); pttSet(to, false); });
+}
+window.addEventListener("blur", () => { pttSet("radio", false); pttSet("instructeur", false); pttSet("copilote", false); });
+$("replayBtn").onclick = () => fetch("/api/replay", { method: "POST" });
+$("newFlightBtn").onclick = () => {
+  if (window.confirm("Nouveau vol ? La conversation de la page et du bandeau sera effacée, les autorisations, check-lists, consignes et l'instructeur remis à zéro (le journal.txt garde tout).")) sendCmd("/nouveau-vol");
+};
+// nouveau vol ou nouveau lancement d'ATC IA : la page repart d'une conversation vide
+function clearConversation() {
+  for (const id of ["radioLog", "instrLog"]) $(id).replaceChildren();
+  $("prompt").classList.add("done"); promptPending = null;
+}
+const sendCmd = c => fetch("/api/send", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: c }) });
+$("coachPause").onclick = () => sendCmd(status && status.coach_paused ? "/instructeur-reprise" : "/instructeur-pause");
+$("coachVoice").onclick = () => sendCmd("/instructeur-voix " + (status && status.coach_speaks ? "off" : "on"));
+
+// ---------- journal
+const WHO = { atc: null, pilot: "Pilote", instructor: "Instructeur", question: "Question", radar: "Radar", radio: "Radio", system: "Système", error: "Erreur",
+              crew: null, intercom: "Interphone", traffic: "Trafic" };
+function addEntry(e) {
+  const inRadio = ["atc", "pilot", "radar", "radio", "system", "error", "crew", "intercom", "traffic"].includes(e.role)
+    || (e.role === "instructor" && e.text.startsWith("Phraséologie"));
+  const inInstr = ["instructor", "question", "error"].includes(e.role);
+  const meta = e.role === "atc" ? e.meta : null;
+  const make = () => {
+    const m = el("div", "msg r-" + e.role + (e.tag === "DÉBRIEFING" ? " big" : "") + (meta ? " k-" + meta.type : ""));
+    const txt = meta ? atcText(e.text, meta) : el("span", "txt", e.text);
+    m.append(el("span", "t", e.time.slice(0, 5)), el("span", "who", e.tag === "DÉBRIEFING" ? "Débriefing" : (WHO[e.role] || e.tag)), txt);
+    return m;
+  };
+  if (meta) showPrompt(meta);
+  if (e.role === "pilot") { $("prompt").classList.add("done"); promptPending = null; }
+  for (const [ok, box] of [[inRadio, $("radioLog")], [inInstr, $("instrLog")]]) {
+    if (!ok) continue;
+    const hidden = box.offsetParent === null; // onglet non affiché : on descendra à son ouverture
+    const stick = hidden || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    box.append(make());
+    while (box.children.length > 400) box.firstChild.remove();
+    if (stick) box.scrollTop = box.scrollHeight;
+    else $(box.id.replace("Log", "New")).classList.add("show");
+  }
+}
+
+// ---------- messages ATC : badge, éléments à collationner en gras, souffleur
+const BADGE = { collationner: "À COLLATIONNER", info: "INFO", correction: "CORRECTION", correct: "✓ CORRECT" };
+function atcText(text, meta) {
+  const span = el("span", "txt");
+  span.append(el("span", "badge b-" + meta.type, BADGE[meta.type] || "INFO"));
+  // découpe du texte autour des éléments à répéter (sans HTML : uniquement des nœuds texte)
+  const low = text.toLowerCase();
+  const marks = [];
+  for (const it of meta.elements || []) {
+    const i = low.indexOf(String(it).toLowerCase());
+    if (i >= 0 && !marks.some(([a, b]) => i < b && i + it.length > a)) marks.push([i, i + it.length]);
+  }
+  marks.sort((a, b) => a[0] - b[0]);
+  let pos = 0;
+  for (const [a, b] of marks) {
+    span.append(document.createTextNode(text.slice(pos, a)), el("b", null, text.slice(a, b)));
+    pos = b;
+  }
+  span.append(document.createTextNode(text.slice(pos)));
+  return span;
+}
+// souffleur progressif : tout de suite, après 10 s sans réponse, ou seulement après une correction
+let promptShownAt = 0, promptPending = null;
+function tickPrompt() {
+  if (promptPending && Date.now() >= promptShownAt) { const m = promptPending; promptPending = null; reallyShowPrompt(m); renderQuick(); }
+}
+function showPrompt(meta) {
+  const mode = (status && status.prompter_mode) || "toujours";
+  $("prompt").className = "prompt"; promptPending = null;
+  if (mode === "erreur" && meta.type !== "correction") return;
+  if (mode === "delai") { promptPending = meta; promptShownAt = Date.now() + 10000; return; }
+  reallyShowPrompt(meta);
+}
+function reallyShowPrompt(meta) {
+  const p = $("prompt");
+  const say = meta.reponse || "", next = meta.prochain || "";
+  p.className = "prompt k-" + meta.type + ((say || next) ? " show" : "");
+  $("promptLbl").textContent = say ? (meta.type === "collationner" ? "À collationner" : meta.type === "correction" ? "À répondre (corrigé)" : "À répondre")
+                                   : "Prochain appel";
+  $("promptSay").textContent = say || next;
+  $("promptNext").textContent = say && next ? "Ensuite : « " + next + " »" : "";
+  p.dataset.say = say || next;
+}
+$("prompt").onclick = () => { const t = $("prompt").dataset.say; if (t) { $("radioInput").value = t; $("radioInput").focus(); } };
+
+// ---------- état
+function fmtFreq(f) { return f == null ? "—" : Number(f).toFixed(3); }
+function render(s) {
+  status = s || {};
+  const banner = $("banner");
+  if (status.session === false) {
+    banner.textContent = "Session arrêtée : " + (status.error || "configuration incomplète") + " → onglet Configuration.";
+    banner.classList.add("show");
+    if (!sawConfigError) { sawConfigError = true; showTab("config"); }
+    return;
+  }
+  banner.classList.remove("show");
+  $("dot").classList.toggle("on", !!status.connected);
+  $("conn").textContent = status.connected ? "X-Plane connecté" : "X-Plane déconnecté";
+  $("flightChip").textContent = `${status.callsign || "—"} · ${status.origin || "?"} → ${status.destination || "?"}`;
+  $("com1").textContent = fmtFreq(status.com1);
+  $("stationName").textContent = status.station ? `${status.station.icao} ${status.station.label}` : (status.com1 ? "(aucune station)" : "");
+  const c = status.clearances || {};
+  const xp = status.xpdr || "—";
+  $("xpdrChip").textContent = c.squawk ? `XPDR ${xp} / assigné ${c.squawk}` : `XPDR ${xp}`;
+  $("xpdrChip").classList.toggle("warn", !!(c.squawk && status.xpdr && c.squawk !== status.xpdr));
+  const PH = { Parked: "Au parking", TaxiOut: "Roulage", TakeoffRoll: "Décollage", Departure: "Montée initiale", Enroute: "En route",
+               Approach: "Approche", LandingRoll: "Atterrissage", TaxiIn: "Roulage arrivée", Arrived: "Arrivé" };
+  $("phaseChip").textContent = PH[status.phase] || status.phase || "—";
+
+  // fréquences
+  const fr = $("freqs"); fr.replaceChildren();
+  for (const f of status.freqs || []) {
+    const b = el("button", "freq" + (status.com1 && Math.abs(status.com1 - f.mhz) < 0.004 ? " cur" : ""));
+    b.append(el("small", null, `${f.icao} ${f.label}`), el("span", null, fmtFreq(f.mhz)));
+    b.onclick = () => send("/freq " + f.mhz);
+    fr.append(b);
+  }
+  if (!(status.freqs || []).length) fr.append(el("p", "note", "Aucune fréquence connue pour ces aéroports."));
+
+  // incidents non traités
+  const inc = status.incidents || [];
+  $("incCard").style.display = inc.length ? "" : "none";
+  $("incList").replaceChildren(...inc.map(i => el("div", null, `${i.heure} — ${i.detail}`)));
+
+  // autorisations
+  const kv = (box, pairs) => { box.replaceChildren(); for (const [k, v] of pairs) box.append(el("div", null, k), el("div", null, v ?? "—")); };
+  kv($("clr"), [["Piste", c.runway], ["Altitude", c.altitude_ft ? c.altitude_ft + " ft" : null], ["Cap", c.heading],
+                ["Transpondeur", c.squawk], ["Fréq. suivante", c.next_frequency ? fmtFreq(c.next_frequency) : null]]);
+  const t = $("ticks"); t.replaceChildren();
+  for (const [k, l] of [["ifr_clearance", "Clairance"], ["pushback", "Repoussage"], ["taxi", "Roulage"], ["lineup", "Alignement"], ["takeoff", "Décollage"], ["landing", "Atterrissage"]])
+    t.append(el("span", "tick" + (c[k] ? " yes" : ""), (c[k] ? "✓ " : "") + l));
+  if (c.next_frequency) { const b = el("button", "btn", "Passer sur " + fmtFreq(c.next_frequency)); b.onclick = () => send("/freq " + c.next_frequency); t.append(b); }
+
+  const f = status.flight || {};
+  kv($("ac"), [["Altitude", f.altitude_ft != null ? f.altitude_ft + " ft" : null], ["Vitesse", f.vitesse_indiquee_kt != null ? f.vitesse_indiquee_kt + " kt" : null],
+               ["Vario", f.vario_fpm != null ? f.vario_fpm + " ft/min" : null], ["Cap", f.cap_magnetique],
+               ["Départ", f.distance_depart_nm != null ? f.distance_depart_nm + " NM" : null],
+               ["Destination", f.distance_destination_nm != null ? f.distance_destination_nm + " NM" : null]]);
+  $("vappNow").textContent = status.vapp ? `Vapp actuelle : ${status.vapp} kt` : "Vapp non renseignée : la vitesse n'est pas vérifiée aux portes.";
+  $("coachSummary").textContent = status.instructor ? (status.coach || "—") : "Instructeur désactivé (onglet Configuration).";
+  renderQuick();
+  renderTaxi(status.taxi);
+  renderCpTests(status.copilot_tests || {});
+  $("coachPause").textContent = status.coach_paused ? "▶ Reprendre" : "⏸ Pause";
+  $("coachPause").classList.toggle("primary", !!status.coach_paused);
+  $("coachVoice").textContent = status.coach_speaks ? "🔊 Voix" : "✍ Écrit";
+  renderChecklists(status.checklists);
+  const d = status.duties || [];
+  $("dutiesInfo").textContent = status.copilot
+    ? (d.length ? "Le copilote s'occupe : " + d.join(", ") + ". (« Copilote, je reprends les … »)" : "Dis « Copilote, occupe-toi des feux / des volets / de la radio » pour te décharger.")
+    : "";
+  const cc = $("costChip");
+  if (status.cost != null) { cc.style.display = ""; cc.textContent = "💲 " + status.cost.toFixed(3).replace(".", ",") + " $"; } else cc.style.display = "none";
+  const r = status.radio || {};
+  $("radioScore").textContent = r.score != null ? r.score + " %" : "—";
+  $("radioDetail").textContent = r.a_collationner
+    ? `collationnements justes du premier coup (${r.a_collationner - r.corriges}/${r.a_collationner}) · ${r.incompris} incompris · ${r.remarques} remarque(s) de phraséologie`
+    : "collationnements justes du premier coup (aucune autorisation reçue pour l'instant)";
+  const h = status.history || [];
+  $("histNone").style.display = h.length ? "none" : "";
+  const tbl = $("hist"); tbl.replaceChildren();
+  for (const f of h) {
+    const tr = el("tr");
+    tr.append(el("td", null, f.date.slice(5).split("-").reverse().join("/")), el("td", null, f.trajet),
+              el("td", null, f.radio.a_collationner ? Math.round(100 * Math.max(0, f.radio.a_collationner - f.radio.corriges) / f.radio.a_collationner) + " %" : "—"));
+    tbl.append(tr);
+  }
+}
+
+// ---------- copilote : liste des actions et résultats des tests
+let cpActions = [];
+fetch("/api/copilot/actions").then(r => r.json()).then(list => {
+  cpActions = list;
+  const box = $("cpTests");
+  for (const a of list) {
+    const res = el("span", "res", ""); res.id = "cp_" + a.id;
+    const b = el("button", "btn", "Tester"); b.type = "button";
+    b.onclick = () => { res.textContent = "…"; fetch("/api/copilot/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: a.id }) }); };
+    box.append(el("span", null, a.label), res, b);
+  }
+}).catch(() => {});
+function renderCpTests(t) {
+  for (const [id, ok] of Object.entries(t)) {
+    const r = $("cp_" + id); if (!r) continue;
+    r.textContent = ok ? "✓" : "✗"; r.style.color = ok ? "var(--ok)" : "var(--err)";
+  }
+}
+
+// ---------- guidage au sol : flèche relative au nez de l'avion
+function renderTaxi(t) {
+  const card = $("taxiCard");
+  card.classList.toggle("show", !!t);
+  $("roulageEmpty").hidden = !!t;
+  if (!t) { taxiLast = null; return; }
+  if (t.repoussage) {
+    $("taxiInstr").textContent = "Repoussage en cours : le guidage reprend une fois l'avion arrêté.";
+    for (const id of ["taxiNext", "taxiTo", "taxiVia", "taxiWarn", "taxiTurn"]) $(id).textContent = "";
+    $("taxiDist").textContent = "—"; $("taxiMap").innerHTML = "";
+    return;
+  }
+  // guide d'accostage près du poste
+  const dk = t.accostage;
+  $("vdgs").hidden = !dk;
+  if (dk) {
+    $("vdgsName").textContent = "POSTE " + dk.poste;
+    const stop = Math.abs(dk.reste_m) <= 1, over = dk.reste_m < -1;
+    $("vdgs").classList.toggle("stop", stop || over);
+    $("vdgsMain").textContent = stop ? "STOP" : over ? `TROP LOIN ${(-dk.reste_m).toFixed(0)} m` : `${dk.reste_m < 10 ? dk.reste_m.toFixed(1) : dk.reste_m.toFixed(0)} m`;
+    // avion à droite de l'axe : tourner à gauche
+    $("vdgsLeft").style.visibility = !stop && !over && dk.ecart_m > 0.8 ? "visible" : "hidden";
+    $("vdgsRight").style.visibility = !stop && !over && dk.ecart_m < -0.8 ? "visible" : "hidden";
+    $("vdgsBar").style.width = `${Math.max(0, Math.min(1, dk.reste_m / 30)) * 100}%`;
+  }
+  const g = t.guide;
+  $("taxiArrow").style.transform = `rotate(${g.turn_deg}deg)`;
+  // couleur : jaune en ligne droite, orange quand un virage approche (< 150 m), rouge au moment de tourner (< 50 m)
+  const tin = g.turn_in_m;
+  const level = g.arrived || tin == null ? "" : tin < 50 ? "now" : tin < 150 ? "soon" : "";
+  card.classList.toggle("soon", level === "soon"); card.classList.toggle("now", level === "now");
+  $("taxiArrow").querySelector("path").setAttribute("fill", level === "now" ? "#ff5d5d" : level === "soon" ? "#ff9f40" : "#ffd34d");
+  $("taxiInstr").textContent = (t.sur ? "Tu es sur " + t.sur + " · " : "") + (t.consigne || "");
+  $("taxiNext").textContent = t.hors_itineraire_m > 40 ? `Tu t'écartes de l'itinéraire (${t.hors_itineraire_m} m)` : "";
+  const m = g.remaining_m;
+  $("taxiDist").textContent = g.arrived ? "Arrivé" : m >= 1000 ? (m / 1000).toFixed(1).replace(".", ",") + " km" : Math.round(m / 10) * 10 + " m";
+  const a = Math.abs(g.turn_deg);
+  $("taxiTurn").textContent = g.arrived ? "" : a < 15 ? "tout droit" : a > 150 ? "demi-tour" : (g.turn_deg > 0 ? "à droite " : "à gauche ") + Math.round(a) + "°";
+  $("taxiTo").textContent = "→ " + t.vers;
+  $("taxiVia").textContent = t.via.length ? "Itinéraire : via " + t.via.join(", ") : "";
+  $("taxiWarn").textContent = t.traverser.length ? "⚠ Piste à traverser : " + t.traverser.join(", ") + " — maintiens avant et attends l'autorisation" : "";
+  // le plan est redessiné à chaque image, avec la position estimée d'après la vitesse et le cap (sans décalage)
+  const now = performance.now();
+  if (taxiLast && taxiLast.t.cap != null && t.cap != null) {
+    const dt = (now - taxiLast.at) / 1000;
+    let d = t.cap - taxiLast.t.cap; d = ((d + 540) % 360) - 180;
+    taxiTurnRate = dt > 0.2 && dt < 3 ? Math.max(-15, Math.min(15, d / dt)) : 0;
+  }
+  taxiLast = { t, at: now };
+  if (!taxiAnim) taxiAnim = requestAnimationFrame(taxiFrame);
+}
+let taxiLast = null, taxiTurnRate = 0, taxiAnim = 0;
+function taxiFrame() {
+  taxiAnim = 0;
+  if (!taxiLast || !$("taxiCard").classList.contains("show")) return;
+  // au plus 1,5 s d'avance : au-delà, mieux vaut attendre les vraies données
+  const dt = Math.min(1.5, (performance.now() - taxiLast.at) / 1000);
+  const t = taxiLast.t, v = t.vitesse_ms || 0;
+  const cap = (t.cap || 0) + taxiTurnRate * dt;
+  const mid = ((t.cap || 0) + cap) / 2 * Math.PI / 180;
+  drawTaxiMap(t, v * dt * Math.sin(mid), v * dt * Math.cos(mid), cap);
+  taxiAnim = requestAnimationFrame(taxiFrame);
+}
+
+// plan : avion au centre (un peu bas), nez en haut (ou nord en haut), 450 m autour
+let taxiNorth = false;
+try { taxiNorth = localStorage.getItem("atcia.taxiNorth") === "1"; } catch (e) {}
+$("taxiNorth").checked = taxiNorth;
+$("taxiNorth").onchange = (e) => { taxiNorth = e.target.checked; try { localStorage.setItem("atcia.taxiNorth", taxiNorth ? "1" : "0"); } catch (err) {} };
+function drawTaxiMap(t, ox = 0, oy = 0, cap = t.cap || 0) {
+  const p = t.plan; const svg = $("taxiMap");
+  if (!p) { svg.innerHTML = ""; return; }
+  const k = 160 / 300; // 300 m = 160 px
+  const h = taxiNorth ? 0 : cap * Math.PI / 180;
+  const c = Math.cos(h), s = Math.sin(h);
+  // est/nord (m) -> écran : décalage de l'avion depuis les données, rotation pour mettre le cap en haut, y vers le bas
+  const P = (x, y) => { x -= ox; y -= oy; return [((x * c - y * s) * k).toFixed(1), (-(x * s + y * c) * k).toFixed(1)]; };
+  const col = ["#5b6675", "", "#b33", "#e0503a"], wid = [5, 0, 9, 5];
+  let out = "";
+  for (const e of p.aretes) {
+    const [x1, y1] = P(e[0], e[1]), [x2, y2] = P(e[2], e[3]);
+    out += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col[e[4]] || col[0]}" stroke-width="${wid[e[4]] || 5}" stroke-linecap="round"/>`;
+  }
+  if (p.route.length > 1) {
+    out += `<polyline points="${p.route.map(q => P(q[0], q[1]).join(",")).join(" ")}" fill="none" stroke="#ffd34d" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }
+  if (p.fin) { const [x, y] = P(p.fin[0], p.fin[1]); out += `<circle cx="${x}" cy="${y}" r="7" fill="#ff5d5d" stroke="#fff" stroke-width="2"/>`; }
+  for (const l of p.noms) {
+    const [x, y] = P(l[0], l[1]);
+    if (Math.abs(x) < 160 && y > -200 && y < 60) out += `<text x="${x}" y="${y}" text-anchor="middle" dominant-baseline="middle">${l[2]}</text>`;
+  }
+  // avion : triangle orienté selon le cap (vers le haut en mode « nez en haut »)
+  const a = taxiNorth ? cap : 0;
+  out += `<g transform="rotate(${a})"><path d="M0,-13 L9,10 L-9,10 Z" fill="#ffd34d" stroke="#000" stroke-width="2"/></g>`;
+  svg.innerHTML = out;
+}
+
+// ordres prêts pour le copilote, selon le moment du vol
+function copilotChips() {
+  const ph = status.phase || "Parked";
+  const by = {
+    Parked: ["demande la clairance", "Preflight checklist", "Before start checklist", "demande le repoussage et la mise en route", "allume l'anticollision"],
+    TaxiOut: ["demande le roulage", "Before takeoff checklist", "annonce prêt au départ à la Tour", "volets 5", "allume les strobes"],
+    TakeoffRoll: ["rentre le train", "After takeoff checklist", "contacte le Départ"],
+    Departure: ["After takeoff checklist", "rentre les volets", "contacte le Départ", "demande la montée"],
+    Enroute: ["demande la descente", "Descent checklist", "contacte l'Approche", "appelle la cabine"],
+    Approach: ["Approach checklist", "Landing checklist", "sors le train", "demande l'autorisation d'atterrir", "annonce établi ILS"],
+    LandingRoll: ["After landing checklist", "contacte le Sol"],
+    TaxiIn: ["After landing checklist", "contacte le Sol", "éteins les strobes"],
+    Arrived: ["Parking checklist", "Securing checklist", "éteins l'anticollision"],
+  };
+  return [...(by[ph] || by.Parked), "Ok, vas-y", "Négatif, attends"];
+}
+
+// ---------- phrases rapides (remplissent la zone de saisie, à adapter avant d'émettre)
+function renderQuick() {
+  const cs = status.callsign || "indicatif", st = status.station, c = status.clearances || {}, f = status.flight || {};
+  const rwy = c.runway || "…", lbl = st ? st.label : "";
+  const ground = !!(f.au_sol);
+  const kind = st ? st.kind : ({ Parked: "DEL", TaxiOut: "GND", TaxiIn: "GND", Arrived: "GND", TakeoffRoll: "TWR", LandingRoll: "TWR",
+                                 Departure: "DEP", Approach: "APP", Enroute: "CTR" })[status.phase] || (ground ? "DEL" : "CTR");
+  const named = (k) => { const fq = (status.freqs || []).find(x => x.kind === k); return fq ? fq.label : ""; };
+  const L = lbl || named(kind);
+  let list;
+  switch (kind) {
+    case "DEL": list = [`${L}, ${cs}, au parking, demande clairance IFR pour ${status.destination || "…"}`]; break;
+    case "GND": list = status.phase === "TaxiIn" || status.phase === "Arrived"
+      ? [`${L}, ${cs}, piste dégagée, demande roulage vers le parking`]
+      : [`${L}, ${cs}, demande repoussage et mise en route`, `${cs}, prêt à rouler`]; break;
+    case "TWR": list = ground && status.phase !== "LandingRoll"
+      ? [`${L}, ${cs}, au point d'arrêt piste ${rwy}, prêt au départ`]
+      : [`${L}, ${cs}, établi ILS piste ${rwy}`, `${cs}, remise de gaz`]; break;
+    default: list = ground ? [`${L ? L + ", " : ""}${cs}, demande roulage`] :
+      [`${L ? L + ", " : ""}${cs}, passant ${f.altitude_ft ? (Math.round(f.altitude_ft / 100) * 100).toLocaleString("fr-FR") : "…"} pieds${c.altitude_ft ? " pour " + c.altitude_ft : ""}`,
+       `${cs}, demande descente`, `${cs}, demande cap direct`];
+  }
+  if (c.squawk) list.push(`Transpondeur ${c.squawk}, ${cs}`);
+  // collationnement attendu du dernier message du contrôle : toujours en premier
+  const rb = $("prompt").classList.contains("show") && !$("prompt").classList.contains("done") ? $("promptSay").textContent.trim() : "";
+  if (rb) list.unshift(rb);
+  if (chatTo === "marcel") list = copilotChips();
+  if (chatTo === "instr") list = ["Quelle est la prochaine étape ?", "Qu'est-ce que je dois collationner ?", "Mon taux de descente est bon ?",
+                                  "Suis-je stabilisé ?", "Quand faire la prochaine check-list ?"];
+  const box = $("quickRadio"); box.replaceChildren();
+  for (const p of list) { const b = el("button", null, p); b.onclick = () => { $("radioInput").value = p; $("radioInput").focus(); }; box.append(b); }
+}
+(function quickInstr() {
+  const qs = ["Mon taux de descente est bon ?", "Pourquoi l'avion quitte l'ILS ?", "Suis-je stabilisé ?", "Quelle vitesse pour les volets 30 ?", "Comment corriger le vent de travers ?"];
+  for (const q of qs) { const b = el("button", null, q); b.onclick = () => send("? " + q); $("quickInstr").append(b); }
+})();
+
+// ---------- interrogation régulière
+async function poll() {
+  try {
+    const r = await fetch("/api/state?since=" + lastId);
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.epoch !== undefined && d.epoch !== epoch) {
+      // autre vol (ou ATC IA relancé : ses messages repartent de 1) : on efface et on relit tout
+      if (epoch !== null) clearConversation();
+      const fresh = epoch !== null || lastId > 0;
+      epoch = d.epoch;
+      if (fresh) { lastId = 0; return; }
+    }
+    for (const e of d.entries) { addEntry(e); lastId = Math.max(lastId, e.id); }
+    render(d.status);
+    thinking = !!d.thinking; lockSend();
+    tickPrompt();
+    if (d.version) $("version").textContent = "v" + d.version;
+    const bc = $("busyChip");
+    bc.textContent = d.mic === 1 ? "🎙 j'écoute…" : d.mic === 2 ? "✍ transcription…" : d.installing ? "⬇ installation en cours…" :
+      d.thinking ? "… l'IA répond" : d.speaking ? "🔊 parle" : "";
+    bc.classList.toggle("hide", !(d.mic || d.thinking || d.speaking || d.installing));
+    $("ptts").style.display = micOn ? "" : "none";
+    $("pttInstr2").style.display = micOn ? "" : "none";
+    const toInstr = d.mic_to === 1, toCop = d.mic_to === 2, toRadio = d.mic_to === 0;
+    ptt.classList.toggle("wait", d.mic === 2 && toRadio);
+    ptt.textContent = d.mic === 1 && toRadio ? "🔴 J'écoute… (relâche pour émettre)" : d.mic === 2 && toRadio ? "✍ Transcription…" : "🎙 Maintenir pour parler";
+    $("pttCop").textContent = d.mic === 1 && toCop ? "🎧 " + copName + " t'écoute…" : d.mic === 2 && toCop ? "✍ Transcription…" : "🎧 Interphone (" + copName + ")";
+    $("pttCop").classList.toggle("listening", d.mic === 1 && toCop);
+    $("pttInstr").textContent = d.mic === 1 && toInstr ? "🎓 Je t'écoute…" : "🎓 Instructeur";
+    // halo autour d'Émettre pendant l'écoute (vert : radio, violet : instructeur), plus fort quand la voix est forte
+    const lvl = d.mic === 1 ? Math.min(1, (d.level || 0) / 100) : 0;
+    const lit = toInstr ? [$("instrSend"), $("pttInstr"), $("pttInstr2")] : toCop ? [] : [$("radioSend"), ptt];
+    for (const b of [$("radioSend"), ptt, $("instrSend"), $("pttInstr"), $("pttInstr2")]) {
+      const on = d.mic === 1 && lit.includes(b);
+      b.classList.toggle("listening", on); b.classList.toggle("to-instr", on && toInstr); b.style.setProperty("--lvl", lvl.toFixed(2));
+    }
+    listening = d.mic === 1;
+    // texte dicté à vérifier : il arrive dans la zone de saisie
+    if (d.draft && d.draft.id > draftId) {
+      if (draftId >= 0) { $("radioInput").value = d.draft.text; $("radioInput").focus(); }
+      draftId = d.draft.id;
+    }
+  } catch (_) { /* programme arrêté ou réseau coupé : on réessaie */ }
+}
+// interrogation chaque seconde, et 6 fois par seconde pendant que le micro écoute (halo fluide)
+let listening = false, draftId = -1;
+// pendant le roulage, 3 fois par seconde (plan de roulage plus précis)
+async function loop() { await poll(); setTimeout(loop, listening || pttDown ? 150 : status && status.taxi && status.taxi.plan ? 330 : 1000); }
+loop();
+
+// ---------- configuration
+const PRESETS = {
+  claude: { provider: "anthropic", model: "claude-haiku-5-5" },
+  deepseek: { provider: "openai", model: "deepseek-flash", base_url: "https://api.deepseek.com" },
+  "openai-other": { provider: "openai" },
+  ollama: { provider: "ollama" },
+  mock: { provider: "mock" },
+};
+let cfg = null;
+const form = $("cfgForm");
+const get = (o, p) => p.split(".").reduce((a, k) => a == null ? a : a[k], o);
+const set = (o, p, v) => { const ks = p.split("."); let a = o; ks.slice(0, -1).forEach(k => a = a[k] = a[k] || {}); a[ks.at(-1)] = v; };
+
+function presetFor(llm) {
+  if (llm.provider === "anthropic") return "claude";
+  if (llm.provider === "openai") return (llm.base_url || "").includes("deepseek") ? "deepseek" : "openai-other";
+  return llm.provider;
+}
+function refreshProviderFields() {
+  const p = $("preset").value, prov = PRESETS[p].provider;
+  $("baseUrlL").style.display = prov === "openai" ? "" : "none";
+  $("keyL").style.display = (prov === "anthropic" || prov === "openai") ? "" : "none";
+  $("ollamaModelL").style.display = prov === "ollama" ? "" : "none";
+  const llm = (cfg && cfg.llm) || {};
+  $("keyNote").textContent = (prov === "anthropic" || prov === "openai")
+    ? (llm.has_api_key ? "Une clé est enregistrée (laisse le champ vide pour la garder)." :
+       llm.env_key_present ? "Clé trouvée dans la variable d'environnement " + llm.api_key_env + "." : "Aucune clé enregistrée.")
+    : "";
+}
+$("preset").onchange = () => {
+  const p = PRESETS[$("preset").value];
+  form.elements["llm.provider"].value = p.provider;
+  if (p.model) form.elements["llm.model"].value = p.model;
+  if (p.base_url) form.elements["llm.base_url"].value = p.base_url;
+  refreshProviderFields();
+};
+
+async function loadConfig() {
+  const r = await fetch("/api/config");
+  cfg = await r.json();
+  cfgLoaded = true;
+  for (const e of form.elements) {
+    if (!e.name) continue;
+    const v = get(cfg, e.name);
+    if (e.type === "checkbox") e.checked = !!v; else e.value = v ?? "";
+  }
+  $("preset").value = presetFor(cfg.llm || {});
+  refreshEss();
+  applyCopName(cfg.crew && cfg.crew.copilot_name);
+  $("lanInfo").textContent = cfg.web && cfg.web.lan ? `oui (port ${cfg.web.port})` : "non";
+  refreshProviderFields();
+  pbSync();
+}
+
+// ---------- configuration : l'essentiel en haut, le reste en sections repliables
+const FOLD_ICONS = [["Vol", "plane"], ["SimBrief", "link"], ["Intelligence", "cpu"], ["Instructeur", "cap"], ["Voix", "voice"],
+                    ["Micro", "mic"], ["Copilote", "headset"], ["X-Plane", "screen"], ["Débogage", "bug"]];
+const ICON_PATHS = {
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+  cpu: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>',
+  cap: '<path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/>',
+  voice: '<path d="M11 5 6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/>',
+  headset: '<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M3 14h3v6H4a1 1 0 0 1-1-1z"/><path d="M21 14h-3v6h2a1 1 0 0 0 1-1z"/>',
+  screen: '<rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/>',
+  bug: '<path d="M9 9V7a3 3 0 0 1 6 0v2"/><rect x="7" y="9" width="10" height="11" rx="5"/><path d="M3 13h4M17 13h4M4 7l3 3M20 7l-3 3M4 20l3-3M20 20l-3-3"/>',
+};
+const fv = n => { const e = form.elements[n]; return !e ? "" : e.type === "checkbox" ? e.checked : (e.value || "").trim(); };
+function foldSummary(title) {
+  if (title.startsWith("Vol")) return [fv("flight.callsign_icao") && `${fv("flight.callsign_icao")} « ${fv("flight.callsign_spoken")} »`,
+    fv("flight.origin") && `${fv("flight.origin")} → ${fv("flight.destination")}`, fv("flight.cruise_ft") && fv("flight.cruise_ft") + " ft"].filter(Boolean).join(" · ");
+  if (title.startsWith("SimBrief")) return fv("simbrief.username") ? "relié : " + fv("simbrief.username") : "non relié";
+  if (title.startsWith("Intelligence")) return [fv("llm.model"), fv("atc.strict_charts") ? "cartes strictes" : "", fv("atc.strict_frequency") ? "bonne fréquence COM1" : ""].filter(Boolean).join(" · ");
+  if (title.startsWith("Instructeur")) return fv("instructor.enabled") ? ["activé", fv("instructor.speak") ? "à voix haute" : "par écrit", fv("instructor.phraseology") ? "corrige la phraséologie" : ""].filter(Boolean).join(" · ") : "désactivé";
+  if (title.startsWith("Voix")) return fv("voice.tts_enabled") ? [fv("voice.atc_fr").replace("windows:", ""), fv("voice.radio_effect") ? "effet radio" : ""].filter(Boolean).join(" · ") : "voix coupées";
+  if (title.startsWith("Micro")) return fv("mic.enabled") ? (fv("mic.engine") === "local" ? "Whisper sur le PC" : "DeepSeek (en ligne)") : "coupé";
+  if (title.startsWith("Copilote")) return [fv("crew.checklists") ? "check-lists" : "check-lists coupées", fv("crew.traffic") ? "trafic fictif" : "", fv("atc.copilot_ask") ? "demande mon accord" : ""].filter(Boolean).join(" · ");
+  if (title.startsWith("X-Plane")) return [fv("xplane.path") || "dossier non choisi",
+    { auto: "liaison automatique", flywithlua: "liaison FlyWithLua", udp: "liaison UDP" }[fv("xplane.link") || "auto"]].join(" · ");
+  if (title.startsWith("Débogage")) { const n = ["debug.finale", "debug.radar", "debug.taxi"].filter(fv).length; return n ? n + " activé(s)" : "tout coupé : affichage court"; }
+  return "";
+}
+(function buildFolds() {
+  const adv = $("adv");
+  let open = {};
+  try { open = JSON.parse(localStorage.getItem("atcia.folds") || "{}"); } catch (_) {}
+  for (const card of [...form.querySelectorAll(":scope > .card")]) {
+    const h = card.querySelector(":scope > h3"); if (!h) continue;
+    const title = h.textContent.trim();
+    const body = el("div", "foldbody");
+    while (h.nextSibling) body.append(h.nextSibling);
+    const head = document.createElement("button"); head.type = "button"; head.className = "foldhead";
+    const ic = (FOLD_ICONS.find(([k]) => title.startsWith(k)) || [null, "screen"])[1];
+    head.innerHTML = `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[ic]}</svg>`;
+    const b = el("b", null, title), sum = el("span", "sum"), arr = el("span", "arr", open[title] ? "−" : "+");
+    sum.dataset.title = title;
+    head.append(b, sum, arr);
+    h.replaceWith(head); card.append(body); card.classList.add("fold");
+    body.hidden = !open[title];
+    head.onclick = () => {
+      body.hidden = !body.hidden; arr.textContent = body.hidden ? "+" : "−";
+      open[title] = !body.hidden;
+      try { localStorage.setItem("atcia.folds", JSON.stringify(open)); } catch (_) {}
+    };
+    adv.append(card);
+  }
+  let advOpen = false;
+  try { advOpen = localStorage.getItem("atcia.adv") === "1"; } catch (_) {}
+  const setAdv = o => { adv.hidden = !o; $("advArrow").textContent = o ? "−" : "+"; try { localStorage.setItem("atcia.adv", o ? "1" : "0"); } catch (_) {} };
+  setAdv(advOpen);
+  $("advToggle").onclick = () => setAdv(adv.hidden);
+  $("essFlightEdit").onclick = (e) => {
+    e.preventDefault(); setAdv(true);
+    const vol = [...adv.querySelectorAll(".foldhead")].find(x => x.textContent.startsWith("Vol"));
+    if (vol) { if (vol.parentNode.querySelector(".foldbody").hidden) vol.click(); vol.scrollIntoView({ behavior: "smooth" }); }
+  };
+  document.querySelectorAll("#essLang button").forEach(b => b.onclick = () => { form.elements["atc.language"].value = b.dataset.v; refreshEss(); });
+  document.querySelectorAll("#essModes button").forEach(b => b.onclick = () => {
+    const m = b.dataset.m;
+    form.elements["instructor.enabled"].checked = m !== "solo";
+    form.elements["crew.copilot"].checked = m === "both";
+    refreshEss();
+  });
+  form.addEventListener("input", refreshEss);
+  form.addEventListener("change", refreshEss);
+})();
+function refreshEss() {
+  const sp = fv("flight.callsign_spoken"), icao = fv("flight.callsign_icao");
+  $("essFlight").textContent = fv("flight.origin") ? `${fv("flight.origin")} → ${fv("flight.destination") || "…"}` : "Pas de plan de vol";
+  $("essFlightSub").textContent = [icao && `${icao}${sp ? " « " + sp + " »" : ""}`, fv("flight.cruise_ft") && fv("flight.cruise_ft") + " ft",
+                                   fv("flight.origin_rwy") && "piste " + fv("flight.origin_rwy")].filter(Boolean).join(" · ");
+  const lang = form.elements["atc.language"].value || "fr";
+  document.querySelectorAll("#essLang button").forEach(b => b.classList.toggle("on", b.dataset.v === lang));
+  $("essLangHelp").textContent = lang === "fr" ? "Phraséologie DGAC (français)" : "Phraséologie OACI (anglais)";
+  const ins = fv("instructor.enabled"), cop = fv("crew.copilot");
+  const mode = !ins && !cop ? "solo" : ins && !cop ? "instr" : ins && cop ? "both" : "";
+  document.querySelectorAll("#essModes button").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
+  $("essBothHelp").textContent = (fv("crew.copilot_name") || "Marcel") + " fait la radio, l'instructeur observe";
+  document.querySelectorAll(".foldhead .sum").forEach(x => x.textContent = foldSummary(x.dataset.title));
+}
+
+// ---------- voix
+let voicesData = null;
+async function loadVoices() {
+  $("voiceNote").textContent = "Recherche des voix installées…";
+  try { voicesData = await (await fetch("/api/voices")).json(); } catch (_) { return; }
+  for (const sel of document.querySelectorAll(".voiceSel")) {
+    const cur = get(cfg || {}, sel.name) || sel.value;
+    sel.replaceChildren(el("option", null, "Automatique"));
+    sel.firstChild.value = "";
+    const lang = sel.dataset.lang;
+    for (const o of voicesData.options.filter(o => o.lang === lang).concat(voicesData.options.filter(o => o.lang !== lang))) {
+      const op = el("option", null, o.label + (o.lang !== lang ? " — " + o.lang : "")); op.value = o.spec; sel.append(op);
+    }
+    sel.value = cur || "";
+  }
+  $("voiceNote").textContent = `${voicesData.windows_count} voix Windows trouvées. « Automatique » : Paul pour l'ATC, Julie pour l'instructeur (ou une voix Piper si installée).`;
+  $("piperState").textContent = voicesData.piper_engine ? "Moteur Piper installé." : "Moteur Piper non installé : il sera téléchargé avec la première voix (≈ 22 Mo).";
+  const cat = $("catalog"); cat.replaceChildren();
+  for (const v of voicesData.catalog) {
+    const l = el("label", "check"); const cb = el("input"); cb.type = "checkbox"; cb.value = v.id; cb.disabled = v.installed; cb.checked = v.installed;
+    l.append(cb, el("span", null, `${v.id} — ${v.label}${v.installed ? " ✓ installée" : ""}`));
+    if (v.installed) {
+      const del = el("button", "btn small", "Supprimer"); del.type = "button";
+      del.onclick = async (e) => {
+        e.preventDefault();
+        if (!confirm(`Supprimer la voix ${v.id} ? Il faudra la retélécharger pour l'utiliser.`)) return;
+        const r = await fetch("/api/piper/remove", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voice: v.id }) });
+        const d = await r.json().catch(() => ({}));
+        if (!d.ok) alert(d.error || "suppression impossible"); else loadVoices();
+      };
+      l.append(" ", del);
+    }
+    cat.append(l);
+  }
+}
+for (const b of document.querySelectorAll(".vtest")) b.onclick = async () => {
+  let spec = form.elements[b.dataset.for].value;
+  if (!spec) { const o = (voicesData && voicesData.options.find(o => o.lang === form.elements[b.dataset.for].dataset.lang)); spec = o ? o.spec : "windows:Microsoft Hortense"; }
+  const instr = b.dataset.radio === "0";
+  const text = instr ? "Attention, ton vario est de 1200 pieds minute, réduis pour rester sur le plan." :
+    (b.dataset.for.endsWith("_en") ? "Tahiti 7, runway two five right, cleared for takeoff, wind two five zero at eight." : "Tahiti 7, piste 25 droite, autorisé décollage, vent 250 degrés 8 nœuds.");
+  await fetch("/api/voice/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ spec, radio: !instr && form.elements["voice.radio_effect"].checked, text }) });
+};
+$("piperInstall").onclick = async () => {
+  const ids = [...document.querySelectorAll("#catalog input:checked:not(:disabled)")].map(c => c.value);
+  if (!ids.length) { $("piperState").textContent = "Coche au moins une voix à télécharger."; return; }
+  const r = await (await fetch("/api/piper/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ voices: ids }) })).json();
+  $("piperState").textContent = r.ok ? "Téléchargement lancé : suis l'avancement dans l'onglet Radio, puis rouvre cet onglet." : "Erreur : " + r.error;
+};
+
+// ---------- micro
+async function loadMic() {
+  try {
+    const d = await (await fetch("/api/mic")).json();
+    const m = d.models.map(x => `${x.id} ${x.installed ? "✓ installé" : "non installé"}`).join(" · ");
+    const eng = form.elements["mic.engine"].value;
+    $("localRow").style.display = eng === "local" ? "" : "none";
+    $("micState").textContent = eng === "local"
+      ? (d.engine ? "Moteur Whisper installé. " : "Moteur Whisper non installé. ") + "Modèles : " + m + "."
+      : "Tes phrases sont transcrites par DeepSeek avec ta clé (onglet Intelligence artificielle : fournisseur DeepSeek). Rien à installer.";
+  } catch (_) {}
+  joyShow("", "joyInfo"); joyShow("instr_", "joyInfoI");
+}
+function joyShow(pre, info) {
+  const j = form.elements[`mic.${pre}joystick`].value, b = form.elements[`mic.${pre}joystick_button`].value;
+  $(info).textContent = j !== "" && b !== "" ? `joystick ${Number(j) + 1}, bouton ${Number(b) + 1}` : "aucun";
+}
+form.elements["mic.engine"].addEventListener("change", loadMic);
+$("whisperInstall").onclick = async () => {
+  const model = form.elements["mic.model"].value;
+  const r = await (await fetch("/api/whisper/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }) })).json();
+  $("micState").textContent = r.ok ? "Installation lancée : suis l'avancement dans l'onglet Radio (plusieurs minutes pour « small »)." : "Erreur : " + r.error;
+};
+for (const [pre, info, learn, clear] of [["", "joyInfo", "joyLearn", "joyClear"], ["instr_", "joyInfoI", "joyLearnI", "joyClearI"]]) {
+  $(learn).onclick = async () => {
+    $(info).textContent = "appuie sur le bouton de ton joystick… (10 s)";
+    const r = await (await fetch("/api/ptt/learn", { method: "POST" })).json();
+    if (r.ok) { form.elements[`mic.${pre}joystick`].value = r.joystick; form.elements[`mic.${pre}joystick_button`].value = r.button; }
+    $(info).textContent = r.ok ? `joystick ${r.joystick + 1}, bouton ${r.button + 1} — pense à enregistrer` : r.error;
+  };
+  $(clear).onclick = () => { form.elements[`mic.${pre}joystick`].value = ""; form.elements[`mic.${pre}joystick_button`].value = ""; $(info).textContent = "aucun — pense à enregistrer"; };
+}
+
+// ---------- plans de vol .fms
+async function loadFms() {
+  try {
+    const d = await (await fetch("/api/fms")).json();
+    const sel = $("fmsList"); sel.replaceChildren(el("option", null, d.files.length ? "— choisir un fichier —" : "aucun fichier .fms trouvé"));
+    sel.firstChild.value = "";
+    for (const f of d.files) { const o = el("option", null, f); o.value = f; sel.append(o); }
+    $("fmsMsg").textContent = "Dossier : " + d.folder;
+  } catch (_) {}
+}
+$("fmsImport").onclick = async () => {
+  const name = $("fmsList").value; if (!name) return;
+  const d = await (await fetch("/api/fms/import", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) })).json();
+  if (!d.ok) { $("fmsMsg").textContent = "Échec : " + d.error; return; }
+  const p = d.plan;
+  form.elements["flight.origin"].value = p.origin; form.elements["flight.destination"].value = p.destination;
+  form.elements["flight.route"].value = p.route || "DCT";
+  if (p.cruise_ft) form.elements["flight.cruise_ft"].value = p.cruise_ft;
+  $("fmsMsg").textContent = `Importé : ${p.origin} → ${p.destination}, ${p.waypoints} points. Vérifie puis enregistre.`;
+};
+
+const pbSel = $("pbPreset");
+function pbSync() {
+  const st = form.elements["crew.pushback_cmd"].value.trim(), sp = form.elements["crew.pushback_stop_cmd"].value.trim();
+  const m = [...pbSel.options].find(o => o.value === `${st}|${sp}`);
+  pbSel.value = !st ? "" : m ? m.value : "custom";
+}
+pbSel.onchange = () => {
+  if (pbSel.value === "custom") { form.elements["crew.pushback_cmd"].focus(); return; }
+  const [st, sp] = pbSel.value ? pbSel.value.split("|") : ["", ""];
+  form.elements["crew.pushback_cmd"].value = st; form.elements["crew.pushback_stop_cmd"].value = sp;
+};
+$("pbTest").onclick = () => sendCmd("/repoussage-test");
+$("bannerInstall").onclick = () => sendCmd("/bandeau-installer");
+$("clTick").onclick = () => sendCmd("/checklist-coche");
+$("xpMapBtn").onclick = () => sendCmd("/plan-roulage");
+$("taxiBig").onclick = () => showTab("roulage");
+$("clResume").onclick = () => sendCmd("/checklist-reprise");
+$("clStop").onclick = () => sendCmd("/checklist-stop");
+let clKey = "";
+function renderChecklists(c) {
+  $("clCard").hidden = !c;
+  if (!c) return;
+  const key = JSON.stringify(c);
+  if (key === clKey) return;
+  clKey = key;
+  const box = $("clLists"); box.replaceChildren();
+  for (const l of c.lists) {
+    const b = el("button", "btn small" + (l.done ? " done" : l.forgotten ? " forgot" : ""), (l.done ? "✓ " : "") + l.name);
+    b.type = "button"; b.onclick = () => sendCmd("/checklist " + l.id); box.append(b);
+  }
+  const r = c.run;
+  $("clRun").hidden = !r;
+  if (!r) return;
+  $("clName").textContent = r.name;
+  $("clState").textContent = r.paused ? "en attente" : "";
+  const ol = $("clItems"); ol.replaceChildren();
+  r.items.forEach((it, i) => {
+    const li = el("li", it.s + (i === r.idx && it.s === "todo" ? " cur" : ""));
+    li.append(el("span", null, it.c), el("span", "r", it.r));
+    // élément en cours : ce qu'il faut vérifier, en français
+    if (i === r.idx && it.x) li.append(el("span", "x", it.x));
+    ol.append(li);
+  });
+}
+$("pbStop").onclick = () => sendCmd("/repoussage-stop");
+
+$("sbImport").onclick = async () => {
+  const username = form.elements["simbrief.username"].value.trim();
+  if (!username) { $("sbMsg").textContent = "Indique ton nom d'utilisateur SimBrief."; return; }
+  $("sbMsg").textContent = "Import en cours…";
+  const r = await fetch("/api/simbrief", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username }) });
+  const d = await r.json();
+  if (!d.ok) { $("sbMsg").textContent = "Échec : " + d.error; return; }
+  for (const [k, v] of Object.entries(d.flight)) {
+    const e = form.elements["flight." + k];
+    if (e && v != null && v !== "" && k !== "callsign_spoken") e.value = v;
+  }
+  $("sbMsg").textContent = `Plan importé : ${d.flight.origin} → ${d.flight.destination}. Vérifie l'indicatif prononcé, puis enregistre.`;
+};
+
+form.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const out = JSON.parse(JSON.stringify(cfg || {}));
+  for (const e of form.elements) {
+    if (!e.name) continue;
+    let v = e.type === "checkbox" ? e.checked : e.value.trim();
+    if (e.type === "number") v = v === "" ? null : Number(v);
+    else if (e.type !== "checkbox" && v === "" && e.name.startsWith("flight.") && !["flight.origin", "flight.destination", "flight.callsign_spoken"].includes(e.name)) v = null;
+    set(out, e.name, v);
+  }
+  if (out.xplane && out.xplane.port == null) out.xplane.port = 49000;
+  if (out.xplane && !out.xplane.link) out.xplane.link = "auto";
+  if (out.voice && out.voice.rate == null) out.voice.rate = 1;
+  if (out.mic) {
+    out.mic.ptt_key = Number(out.mic.ptt_key || 0);
+    out.mic.instr_key = Number(out.mic.instr_key || 0);
+    for (const k of ["joystick", "joystick_button", "instr_joystick", "instr_joystick_button"]) out.mic[k] = out.mic[k] === "" || out.mic[k] == null ? null : Number(out.mic[k]);
+    micOn = !!out.mic.enabled;
+  }
+  $("saveMsg").textContent = "Enregistrement…";
+  const r = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(out) });
+  const d = await r.json();
+  if (d.ok) {
+    $("saveMsg").textContent = "Enregistré. La session redémarre avec ces réglages.";
+    form.elements["llm.api_key"].value = "";
+    sawConfigError = false;
+    setTimeout(loadConfig, 800);
+  } else {
+    $("saveMsg").textContent = "Erreur : " + d.error;
+  }
+};
+</script>
+</body>
+</html>

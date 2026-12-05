@@ -1,0 +1,10 @@
+# Ne jamais publier : ta clé d'API et ton code d'accès sont dans config.yaml
+config.yaml
+# Données locales et téléchargements
+/cache/
+/piper/
+/whisper/
+/target/
+vols.json
+*.log
+*.zip

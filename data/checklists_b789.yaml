@@ -1,0 +1,120 @@
+# Check-lists normales du Boeing 787-9 (d'après l'écran NORMAL CHECKLISTS du Magknight).
+# Tu peux modifier ce fichier : il est dans ton dossier de données ATC-IA-donnees.
+# Chaque élément : [ « ce que lit le copilote », « réponse attendue », vérification X-Plane facultative ]
+# Vérifications possibles : flaps:up|takeoff|landing, gear:up|down, speedbrake:armed|down,
+#   park_brake:set|released, beacon:on|off, taxi_light:on|off, landing_light:on|off, strobe:on|off,
+#   xpdr:on|stby, xpdr_code, baro:qnh, autobrake:rto|off|set
+# « flow » : ce que le copilote règle lui-même avant de lire la liste (actions de la liste de tests du copilote ;
+#   « transpondeur » affiche le code de la clairance).
+- id: preflight
+  name: PREFLIGHT
+  fr: prévol
+  flow: []
+  items:
+    - [Inspections and security, COMPLETED]
+    - [Oxygen, TESTED 100 PERCENT]
+    - [Flight instruments, "HEADING ___, ALTIMETER ___"]
+    - [Parking brake, SET, park_brake:set]
+    - [Fuel control switches, CUTOFF]
+    - [PFD, "V2 ___, LNAV VNAV ___, ALTITUDE ___"]
+    - [Takeoff speeds, "V1 ___, VR ___, V2 ___"]
+    - [CDU preflight, COMPLETED]
+    - [Taxi and takeoff briefing, COMPLETED]
+    - [Boarding announcement, GIVEN]
+- id: before_start
+  name: BEFORE START
+  fr: avant mise en route
+  flow: [transpondeur, feux_anticollision_on]
+  items:
+    - [Seat belt signs, "ON"]
+    - [Cabin call, DOORS AUTO]
+    - [MCP, SET]
+    - [Fuel, "___ KILOS, ON BOARD"]
+    - [Fuel pumps, "ON"]
+    - [Beacon, "ON", beacon:on]
+    - [Transponder code, SET, xpdr_code]
+    - [Hydraulic pumps, ON AUTO]
+    - [Trim, "___ UNITS, ZERO, ZERO"]
+    - [Flight controls, CHECKED]
+- id: before_takeoff
+  name: BEFORE TAKEOFF
+  fr: avant décollage
+  flow: [feux_atterrissage_on, feux_strobe_on]
+  items:
+    - [Departure briefing, COMPLETE]
+    - [Cabin call, CABIN READY]
+    - [Flaps, TAKEOFF, flaps:takeoff]
+    - [Transponder, TA RA, xpdr:on]
+- id: after_takeoff
+  name: AFTER TAKEOFF
+  fr: après décollage
+  flow: [feux_roulage_off]
+  items:
+    - [Landing gear, UP, gear:up]
+    - [Flaps, UP, flaps:up]
+- id: descent
+  name: DESCENT
+  fr: descente
+  flow: []
+  items:
+    - [Recall, CHECKED]
+    - [Notes, CHECKED]
+    - [Autobrake, "___", autobrake:set]
+    - [Landing data, "VREF ___, MINIMUMS ___"]
+    - [Approach briefing, COMPLETED]
+    - [Cabin call, GIVEN]
+- id: approach
+  name: APPROACH
+  fr: approche
+  flow: []
+  items:
+    - [Radios and courses, IDENTIFIED AND SET]
+    - [Altimeters, SET, baro:qnh]
+    - [Landing announcement, CABIN READY]
+- id: landing
+  name: LANDING
+  fr: atterrissage
+  flow: [feux_atterrissage_on]
+  items:
+    - [Cabin call, GIVEN]
+    - [Speedbrakes, ARMED, speedbrake:armed]
+    - [Landing gear, DOWN, gear:down]
+    - [Flaps, LANDING, flaps:landing]
+- id: after_landing
+  name: AFTER LANDING
+  fr: après atterrissage
+  flow: [aerofreins_rentrer, feux_atterrissage_off, feux_strobe_off, feux_roulage_on]
+  items:
+    - [APU, AS REQUIRED]
+    - [Anti-ice, AS REQUIRED]
+    - [Arrival announcement, GIVEN]
+    - [Exterior lights, AS REQUIRED]
+    - [Autobrakes, "OFF", autobrake:off]
+    - [Speedbrakes, DOWN, speedbrake:down]
+    - [Flaps, UP, flaps:up]
+    - [Transponder, XPDR OFF, xpdr:stby]
+- id: parking
+  name: PARKING
+  fr: parking
+  flow: [feux_roulage_off]
+  items:
+    - [Fuel control switches, CUTOFF]
+    - [Parking brake, SET, park_brake:set]
+    - [Seat belt sign, "OFF"]
+    - [Hydraulics, "OFF"]
+    - [Fuel pumps, "OFF"]
+    - [Beacon, "OFF", beacon:off]
+    - [Cabin call, GIVEN]
+    - [Flight directors, "OFF"]
+    - [Log book, COMPLETED]
+    - [ADIRU, "OFF"]
+- id: securing
+  name: SECURING
+  fr: sécurisation
+  flow: []
+  items:
+    - [Emergency lights, "OFF"]
+    - [Window heat, "OFF"]
+    - [Packs, "OFF"]
+    - [APU and external power, AS REQUIRED]
+    - [Battery switch, AS REQUIRED]

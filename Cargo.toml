@@ -1,0 +1,30 @@
+[package]
+name = "atc-ia"
+version = "3.6.2"
+edition = "2021"
+description = "Contrôleur aérien IA pour X-Plane 11/12"
+
+[[bin]]
+name = "atc-ia"
+path = "src/main.rs"
+
+[[bin]]
+name = "faux-xplane"
+path = "src/bin/faux_xplane.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls", "multipart"] }
+regex = "1"
+rand = "0.8"
+base64 = "0.22"
+tiny_http = "0.12"
+cpal = "0.18"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

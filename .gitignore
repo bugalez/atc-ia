@@ -8,3 +8,4 @@ config.yaml
 vols.json
 *.log
 *.zip
+AGENTS.md

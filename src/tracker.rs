@@ -218,7 +218,9 @@ impl Tracker {
         let near = if dorig.is_some_and(|d| d < 5.0) { self.origin.as_ref() }
                    else if ddest.is_some_and(|d| d < 5.0) { self.dest.as_ref() } else { None };
         State {
-            on_ground: r.on_ground > 0.5,
+            // au sol selon X-Plane, ou immobile près du sol : au chargement d'un vol, X-Plane donne parfois
+            // « pas au sol » quelques instants alors que l'avion est posé au parking (3.6.4)
+            on_ground: r.on_ground > 0.5 || (r.gs_ms * 1.94384 < 5.0 && r.ias < 40.0 && r.agl_m * 3.28084 < 60.0),
             gs_kt: r.gs_ms * 1.94384,
             agl_ft: r.agl_m * 3.28084,
             alt_ft: r.alt_ft,
@@ -300,6 +302,9 @@ impl Tracker {
         if let (Some(n), Some(g)) = (self.clr.next_frequency, gnd) { if (n - g).abs() < 0.004 { self.clr.next_frequency = None; } }
         for k in ["handoff_twr", "no_landing_clr", "landed"] { self.fired.remove(k); }
     }
+
+    /// Événement déjà traité par le contrôleur lui-même (ex. transfert à la Tour déjà donné).
+    pub fn mark_fired(&mut self, key: &str) { self.fired.insert(key.to_string()); }
 
     fn once(&mut self, key: String, msg: String, ev: &mut Vec<String>) -> bool {
         let new = self.fired.insert(key);
@@ -494,5 +499,30 @@ mod text_tests {
         assert!(!t.clr.takeoff);
         t.apply_from_text("TN 7, repoussage approuvé, roulez point d'arrêt piste 06R via E17.");
         assert!(t.clr.pushback && t.clr.taxi);
+    }
+}
+
+#[cfg(test)]
+mod ground_tests {
+    use super::*;
+    /// Valeurs brutes : `f` règle ce qui diffère d'un avion arrêté au parking.
+    fn raw(f: impl Fn(&mut Vec<f64>)) -> crate::xplane::Raw {
+        let mut v = vec![0.0; crate::xplane::DATAREFS.len()];
+        v[0] = 33.94; v[1] = -118.40; v[2] = 125.0; v[3] = 5.2; // 787 posé : centre de gravité à ~5 m du sol
+        f(&mut v);
+        crate::xplane::Raw::from_values(&v)
+    }
+    #[test]
+    fn immobile_au_parking_reste_au_sol() {
+        // 5.12.2026 10:48:31 : au chargement du vol, X-Plane a dit « pas au sol » → ATC IA a cru l'avion en finale
+        let t = Tracker::new(None, None);
+        assert!(t.enrich(&raw(|_| {})).on_ground, "immobile près du sol : au sol");
+        // en vol, même lent ou bas, l'avion n'est pas au sol
+        assert!(!t.enrich(&raw(|v| { v[3] = 300.0; v[6] = 150.0; v[7] = 75.0; })).on_ground);
+        assert!(!t.enrich(&raw(|v| { v[3] = 3.0; v[6] = 140.0; v[7] = 70.0; })).on_ground, "arrondi : pas encore au sol");
+        let mut t = Tracker::new(None, None);
+        let _ = t.update(&raw(|_| {}));
+        assert_eq!(t.phase, Phase::Parked);
+        assert!(!t.been_airborne);
     }
 }

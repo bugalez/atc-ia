@@ -61,9 +61,13 @@ local function read_ref(r)
     if type(v) == "number" then return v end
     if type(v) == "boolean" then return v and 1 or 0 end
     if type(v) == "string" then
-        -- tableau d'octets (texte, ex. indicatif de la balise) : code du caractère demandé
+        -- tableau d'octets (texte, ex. indicatif de la balise) : code du caractère demandé.
+        -- Selon la version de FlyWithLua, t[i] rend le texte entier ou la fin du texte à partir de i :
+        -- on relit donc le texte entier (t[0]) et on y prend le caractère i (évite « IP » pour « IGPE »).
+        local okf, full = pcall(function() return r.t[0] end)
+        if okf and type(full) == "string" and #full > 1 then return string.byte(full, r.i + 1) or 0 end
         if #v == 1 then return string.byte(v) or 0 end
-        return string.byte(v, r.i + 1) or 0
+        return string.byte(v, 1) or 0
     end
     return tonumber(v) or 0
 end

@@ -285,7 +285,11 @@ Réponds uniquement en JSON :
 - « rentre les volets » sans précision en montée = tous les crans restants : utilise "n" selon "volets_actuels" du
   contexte (environ 0,2 par cran ; mets n = 4 s'il ne sait pas).
 - "dire" : annonce de copilote, brève et professionnelle (« Train rentré. », « Volets un cran. », « COM1 sur un
-  deux un décimale six cinq. »). Si la demande n'est pas dans la liste (moteurs, check-lists, pilotage), "actions"
+  deux un décimale six cinq. »). Au plus deux phrases COMPLÈTES (moins de 300 caractères) : jamais de phrase
+  laissée en suspens. Chiffres : répète exactement ce que dit le commandant, sans renommer
+  (« vitesse de décollage 164 » reste « vitesse 164 » ; V1, VR, V2 seulement s'il les nomme, et compare avec
+  "vitesses_notees"). Après un « négatif » du commandant, ne répète jamais la même chose : demande ce qui est faux
+  (« Qu'est-ce que je dois corriger : la vitesse, le cap ou l'altitude ? »). Si la demande n'est pas dans la liste (moteurs, check-lists, pilotage), "actions"
   vide et "dire" explique gentiment que tu ne peux pas le faire et ce que le commandant doit faire lui-même.
 - Si la demande est dangereuse dans la situation du CONTEXTE (rentrer le train au sol, sortir les aérofreins en
   approche finale basse...), "actions" vide et "dire" donne la raison.
@@ -450,8 +454,11 @@ fn lights_plan(t: &Tracker, recently_rolling: bool, on_runway: bool, low_alt: bo
         ("lt_taxi", "sim/lights/taxi_lights_on", "sim/lights/taxi_lights_off", "phare de roulage",
          // allumé en roulant et pendant un arrêt de moins de 2 min (point d'arrêt, croisement) : pas de clignotement
          // (pas pendant le repoussage : allumé avec l'autorisation de roulage, sans s'éteindre ni se rallumer avant)
-         s.on_ground && !on_runway && engines
-            && (if after_landing { rolling || recently_rolling } else { t.clr.taxi && (rolling || recently_rolling || !t.clr.takeoff) })),
+         // après l'atterrissage, sous 40 kt : allumé jusqu'au poste, même en traversant une piste (pas de clignotement
+         // allumé / éteint / allumé, 6/12 17:43:17–17:43:37)
+         s.on_ground && engines
+            && (if after_landing { s.gs_kt < 40.0 && (rolling || recently_rolling) }
+                else { !on_runway && t.clr.taxi && (rolling || recently_rolling || !t.clr.takeoff) })),
         ("lt_landing", "sim/lights/landing_lights_on", "sim/lights/landing_lights_off", "phares d'atterrissage",
          (on_runway && !after_landing) || (on_runway && s.gs_kt > 60.0) || low),
         ("lt_strobe", "sim/lights/strobe_lights_on", "sim/lights/strobe_lights_off", "strobes",

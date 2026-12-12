@@ -112,7 +112,7 @@ pub struct Raw {
 }
 
 impl Raw {
-    fn from_values(v: &[f64]) -> Raw {
+    pub(crate) fn from_values(v: &[f64]) -> Raw {
         Raw {
             lat: v[0], lon: v[1], alt_ft: v[2], agl_m: v[3], hdg_true: v[4], hdg_mag: v[5],
             ias: v[6], gs_ms: v[7], vs_fpm: v[8], on_ground: v[9], com1_khz: v[10], xpdr: v[11],
@@ -487,6 +487,8 @@ mod tests {
         let mut child = std::process::Command::new(lua)
             .args([concat!(env!("CARGO_MANIFEST_DIR"), "/tests/lua/faux_flywithlua.lua")])
             .arg(&base).arg(&script).arg("3")
+            // texte rendu « à partir de i » (cas réel : « IP » lu pour « IGPE » en 3.6.5)
+            .env("FAUX_FWL_SUFFIXE", "1")
             .stderr(std::process::Stdio::null()).spawn().unwrap();
         // laisse le script démarrer, puis envoie des ordres
         let t0 = Instant::now();

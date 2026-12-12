@@ -475,7 +475,9 @@ impl Checklists {
                 "preflight" => !t.been_airborne && t.clr.ifr_clearance,
                 "before_start" => !t.been_airborne && (t.clr.pushback || t.clr.taxi),
                 "before_takeoff" => !t.been_airborne && on_ground && t.clr.taxi
-                    && (at_holding || cleared_takeoff || t.clr.lineup || (gs_kt > 3.0 && !self.at_holding.iter().any(|x| x == "before_takeoff"))),
+                    // en roulant seulement si la Before start est faite (sinon au point d'arrêt) : les listes dans l'ordre
+                    && (at_holding || cleared_takeoff || t.clr.lineup || (gs_kt > 3.0 && self.done.iter().any(|d| d == "before_start")
+                        && !self.at_holding.iter().any(|x| x == "before_takeoff"))),
                 "after_takeoff" => !on_ground && agl_ft > 3000.0 && self.takeoff_at.is_some_and(|a| a.elapsed() > Duration::from_secs(90)) && raw.g("flaps") < 0.03,
                 "descent" => t.been_airborne && !on_ground && t.phase != crate::tracker::Phase::Departure
                     && self.descent_since.is_some_and(|d| d.elapsed() > Duration::from_secs(20)),
@@ -491,8 +493,35 @@ impl Checklists {
             }
         };
         let mut out = vec![];
-        let ids: Vec<(String, String)> = self.lists.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
         let current = self.run.as_ref().map(|r| r.list.id.clone());
+        // liste repoussée (« plus tard ») : reproposée une fois, 90 s après, si elle a encore lieu d'être
+        if let Some((pid, at)) = self.postponed.clone() {
+            let still = match pid.as_str() {
+                "preflight" | "before_start" | "before_takeoff" => !t.been_airborne,
+                "descent" | "approach" | "landing" => t.been_airborne && !on_ground,
+                _ => true,
+            };
+            if !still || self.done.contains(&pid) { self.postponed = None; }
+            else if at.elapsed() > Duration::from_secs(90) && current.is_none() && self.proposed.is_none() {
+                self.postponed = None;
+                if let Some(l) = self.lists.iter().find(|l| l.id == pid) {
+                    let name = title(&l.name);
+                    self.proposed = Some((pid.clone(), Instant::now()));
+                    return vec![Out::Say(format!("On fait la {name} checklist maintenant ?"))];
+                }
+            }
+        }
+        // Before start proposée au repoussage et pas faite : rappelée une seconde fois au début du roulage
+        let bs = "before_start".to_string();
+        if !t.been_airborne && on_ground && t.clr.taxi && gs_kt > 3.0 && self.reminded.contains(&bs) && !self.done.contains(&bs)
+            && current.as_ref() != Some(&bs) && !self.reminded_at.contains_key("before_start#2")
+            && self.lists.iter().any(|l| l.id == bs) {
+            self.reminded_at.insert("before_start#2".into(), Instant::now());
+            self.proposed = Some((bs.clone(), Instant::now()));
+            let name = self.lists.iter().find(|l| l.id == bs).map(|l| title(&l.name)).unwrap_or_default();
+            return vec![Out::Say(format!("On n'a pas fait la {name} checklist : on la fait ?"))];
+        }
+        let ids: Vec<(String, String)> = self.lists.iter().map(|l| (l.id.clone(), l.name.clone())).collect();
         for (k, (id, name)) in ids.iter().enumerate() {
             if self.done.contains(id) || current.as_ref() == Some(id) || !due(id) { continue; }
             // les listes précédentes rappelées et jamais faites sont oubliées

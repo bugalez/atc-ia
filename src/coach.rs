@@ -348,15 +348,17 @@ impl Coach {
             let loc = if r.g("nav1_show_h") > 0.5 { format!("{:+.2}", r.g("nav1_hdef")) } else { "pas de signal".into() };
             let gsd = if r.g("nav1_show_v") > 0.5 { format!("{:+.2}", r.g("nav1_vdef")) } else { "pas de signal".into() };
             out.push(CoachOut::Log(format!(
-                "{} {:.1} NM · axe {} · plan {} · {:.0} ft · {:.0} kt · {:+.0} ft/min · cap {:.0} · incl. {:+.0}° · PA {} · LOC {} · G/S {} · NAV1 {nav1:.2} crs {:.0} · station {} · DME {} · relèvement {:+.0}° · aiguille LOC {loc} · glide {gsd}",
+                "{} {:.1} NM · axe {} · plan {} · {:.0} ft · {:.0} kt · {:+.0} ft/min · cap {:.0} · incl. {:+.0}° · PA {} · LOC {} · G/S {} · NAV1 {nav1:.2} crs {} · station {} · DME {} · relèvement {} · aiguille LOC {loc} · glide {gsd}",
                 self.final_rwy.as_ref().map(|(_, n)| n.as_str()).unwrap_or("?"), dist_nm.unwrap_or(0.0),
                 lat_m.map(|l| format!("{:.0} m {}", l.abs(), if l > 0.0 { "à droite" } else { "à gauche" })).unwrap_or("?".into()),
                 vdev.map(|v| format!("{:+.0} ft", v)).unwrap_or("?".into()),
                 r.alt_ft, r.ias, r.vs_fpm, r.hdg_mag, r.g("bank"), if r.g("ap_on") > 0.5 { "on" } else { "off" },
-                st(r.g("appr_status")), st(r.g("gs_status")), r.g("nav1_crs"),
+                st(r.g("appr_status")), st(r.g("gs_status")),
+                // valeurs que certains avions (787 Magknight) ne remplissent pas : 0 ou 90 fixes → « — »
+                if r.g("nav1_crs").abs() < 0.01 { "—".to_string() } else { format!("{:.0}", r.g("nav1_crs")) },
                 crate::xplane::nav1_ident(r).unwrap_or_else(|| "non transmise".into()),
                 if r.g("nav1_dme_nm") > 0.05 { format!("{:.1} NM", r.g("nav1_dme_nm")) } else { "—".into() },
-                r.g("nav1_rel_brg"))));
+                { let b = r.g("nav1_rel_brg"); if b.abs() < 0.01 || (b.abs() - 90.0).abs() < 0.01 { "—".to_string() } else { format!("{b:+.0}°") } })));
         }
         // ---- la station reçue par NAV1 n'est pas l'ILS de la piste prévue (même fréquence, autre piste)
         // (piste prévue d'abord : l'alerte doit venir avant la finale, quand NAV1 capte déjà la mauvaise station)

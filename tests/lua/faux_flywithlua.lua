@@ -24,7 +24,11 @@ function dataref_table(path)
     return setmetatable({}, {
         __index = function(_, i)
             local v = d[i]
-            if type(d[0]) == "string" then return d[0] end
+            -- texte : entier, ou la fin à partir de i (FAUX_FWL_SUFFIXE=1, comme certaines versions de FlyWithLua)
+            if type(d[0]) == "string" then
+                if os.getenv("FAUX_FWL_SUFFIXE") == "1" then return string.sub(d[0], i + 1) end
+                return d[0]
+            end
             return v
         end,
         __newindex = function(_, i, v) d[i] = v end,

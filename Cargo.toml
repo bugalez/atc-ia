@@ -1,6 +1,6 @@
 [package]
 name = "atc-ia"
-version = "3.6.2"
+version = "3.6.7"
 edition = "2021"
 description = "Contrôleur aérien IA pour X-Plane 11/12"
 
@@ -23,6 +23,7 @@ base64 = "0.22"
 tiny_http = "0.12"
 cpal = "0.18"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+ctrlc = "3"
 
 [profile.release]
 opt-level = 3

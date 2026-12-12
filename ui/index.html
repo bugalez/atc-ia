@@ -394,6 +394,7 @@
             <label class="check"><input type="checkbox" name="crew.copilot"> À bord (radio, check-lists, actions)</label></div>
           <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Chef de cabine</span>
             <input name="crew.cabin_name" class="bigname" placeholder="Hina" maxlength="20" aria-label="Prénom du chef de cabine">
+            <input name="crew.cabin_name2" placeholder="Moana" maxlength="20" aria-label="Prénom du second PNC" title="Second PNC (fond de cabine)">
             <label class="check"><input type="checkbox" name="crew.cabin"> Annonces cabine</label></div>
         </div>
         <div class="card"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20a7 7 0 0 1 14 0"/><circle cx="17" cy="9" r="3"/><path d="M16 14a6 6 0 0 1 6 6"/></svg>Qui est avec moi dans le cockpit</span>
@@ -492,6 +493,15 @@
           <label class="check"><input type="checkbox" name="voice.per_station"> Une voix différente par position (Prévol, Sol, Tour…)</label>
           <label>Vitesse de parole (-10 à 10)<input name="voice.rate" type="number" min="-10" max="10"></label>
         </div>
+        <div class="grid2" style="margin-top:10px">
+          <label>Moteur des voix (contrôle, copilote, trafic)
+            <select name="voice.engine">
+              <option value="voicestudio">VoiceStudio (voix clonées), Piper en secours</option>
+              <option value="piper">Piper</option>
+            </select></label>
+          <label>Adresse de VoiceStudio<input name="voice.voicestudio.url" placeholder="http://localhost:3900"></label>
+        </div>
+        <p class="note">VoiceStudio : la voix de chaque position, du copilote et des pilotes selon leur compagnie se règle dans config.yaml (section voice → voicestudio, voir le LISEZMOI). S'il est fermé ou ne répond pas, Piper parle à sa place.</p>
         <div class="voicerow" style="margin-top:10px">
           <label>Voix ATC en français<select name="voice.atc_fr" class="voiceSel" data-lang="fr"></select></label>
           <button type="button" class="btn vtest" data-for="voice.atc_fr" data-radio="1">▶ Tester</button>

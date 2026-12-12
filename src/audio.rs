@@ -1,5 +1,4 @@
-//! Fichiers WAV et effet « radio VHF » : bande étroite, légère saturation,
-//! souffle, et « kshh » de squelch au début et à la fin.
+//! Fichiers WAV et effet « radio VHF » : bande étroite, compression, saturation douce, limiteur et souffle.
 use rand::Rng;
 use std::f32::consts::PI;
 
@@ -91,29 +90,59 @@ pub fn pad_start(w: &Wav, secs: f32) -> Wav {
     Wav { rate: w.rate, samples }
 }
 
+/// Effet radio VHF validé par l'utilisateur (référence : outils/effet_radio.sh) :
+/// 250 ms de silence avant, 450 ms après ; passe-haut 300 Hz et passe-bas 3200 Hz (2 étages chacun) ;
+/// compresseur (seuil −24 dB, ratio 6, attaque 5 ms, relâchement 60 ms, gain +8 dB) ; saturation douce (tanh) ;
+/// limiteur à 0,9 ; souffle rose d'amplitude `noise` (0,04 par défaut), filtré entre 400 et 3000 Hz.
 pub fn radio_effect(w: &Wav, noise: f32) -> Wav {
-    let rate = w.rate as f32;
+    let rate = w.rate.max(8000) as f32;
     let mut rng = rand::thread_rng();
-    let mut chain = [Biquad::new("hp", 320.0, rate, 0.707), Biquad::new("hp", 320.0, rate, 0.707),
-                     Biquad::new("lp", 3000.0, rate, 0.707), Biquad::new("lp", 3000.0, rate, 0.707)];
-    let peak = w.samples.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-4);
-    let mut voice: Vec<f32> = w.samples.iter().map(|s| {
-        let mut x = s / peak;
-        for f in chain.iter_mut() { x = f.run(x); }
-        (x * 2.2).tanh() / 2.2f32.tanh() // légère saturation du micro
-    }).collect();
-    let peak2 = voice.iter().fold(0.0f32, |m, s| m.max(s.abs())).max(1e-4);
-    let hiss = 0.012 + 0.05 * noise.clamp(0.0, 1.0);
-    for s in voice.iter_mut() { *s = *s / peak2 * 0.75 + rng.gen_range(-hiss..hiss); }
-    // squelch : bref souffle filtré avant et après la transmission
-    let mut sq = |ms: f32| -> Vec<f32> {
-        let mut f = Biquad::new("hp", 1200.0, rate, 0.707);
-        (0..(rate * ms / 1000.0) as usize).map(|_| f.run(rng.gen_range(-0.35..0.35))).collect()
-    };
-    let mut out = sq(70.0);
-    out.extend(voice);
-    out.extend(sq(110.0));
-    Wav { rate: w.rate, samples: out }
+    let (pre, post) = ((rate * 0.25) as usize, (rate * 0.45) as usize);
+    let mut x: Vec<f32> = vec![0.0; pre];
+    x.extend_from_slice(&w.samples);
+    x.extend(std::iter::repeat_n(0.0, post));
+    // bande passante de la radio
+    let mut band = [Biquad::new("hp", 300.0, rate, 0.707), Biquad::new("hp", 300.0, rate, 0.707),
+                    Biquad::new("lp", 3200.0, rate, 0.707), Biquad::new("lp", 3200.0, rate, 0.707)];
+    for s in x.iter_mut() { for f in band.iter_mut() { *s = f.run(*s); } }
+    // compresseur (suiveur d'enveloppe crête, gain en dB)
+    let (thr, ratio, makeup) = (-24.0f32, 6.0f32, 8.0f32);
+    let att = (-1.0 / (0.005 * rate)).exp();
+    let rel = (-1.0 / (0.060 * rate)).exp();
+    let mut env = 0.0f32;
+    for s in x.iter_mut() {
+        let a = s.abs();
+        env = if a > env { att * env + (1.0 - att) * a } else { rel * env + (1.0 - rel) * a };
+        let lvl = 20.0 * env.max(1e-6).log10();
+        let gr = if lvl > thr { (lvl - thr) * (1.0 - 1.0 / ratio) } else { 0.0 };
+        *s *= 10f32.powf((makeup - gr) / 20.0);
+    }
+    // saturation douce, puis limiteur à 0,9 (attaque immédiate, relâchement 50 ms)
+    let lrel = (-1.0 / (0.050 * rate)).exp();
+    let mut g = 1.0f32;
+    for s in x.iter_mut() {
+        let y = s.tanh();
+        let need = if y.abs() * g > 0.9 { 0.9 / y.abs() } else { 1.0 };
+        g = if need < g { need } else { lrel * g + (1.0 - lrel) * need };
+        *s = (y * g).clamp(-0.9, 0.9);
+    }
+    // souffle rose (filtre de Paul Kellet), bande 400–3000 Hz, sur toute la transmission
+    let amp = noise.clamp(0.0, 0.5);
+    if amp > 0.0 {
+        let mut nb = [Biquad::new("hp", 400.0, rate, 0.707), Biquad::new("lp", 3000.0, rate, 0.707)];
+        let (mut b0, mut b1, mut b2, mut b3, mut b4, mut b5, mut b6) = (0f32, 0f32, 0f32, 0f32, 0f32, 0f32, 0f32);
+        for s in x.iter_mut() {
+            let white: f32 = rng.gen_range(-1.0..1.0);
+            b0 = 0.99886 * b0 + white * 0.0555179; b1 = 0.99332 * b1 + white * 0.0750759;
+            b2 = 0.96900 * b2 + white * 0.1538520; b3 = 0.86650 * b3 + white * 0.3104856;
+            b4 = 0.55000 * b4 + white * 0.5329522; b5 = -0.7616 * b5 - white * 0.0168980;
+            let mut n = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+            b6 = white * 0.115926;
+            for f in nb.iter_mut() { n = f.run(n); }
+            *s = (*s + n * amp).clamp(-1.0, 1.0);
+        }
+    }
+    Wav { rate: w.rate, samples: x }
 }
 
 #[cfg(test)]
@@ -139,17 +168,24 @@ mod tests {
 
     #[test]
     fn radio_band() {
-        // la voix (1 kHz) passe, les graves (80 Hz) et aigus (8 kHz) sont fortement atténués
-        let mid = radio_effect(&tone(1000.0, 22050, 1.0), 0.0);
-        let low = radio_effect(&Wav { rate: 22050, samples: tone(80.0, 22050, 1.0).samples.iter()
-            .zip(tone(1000.0, 22050, 1.0).samples.iter()).map(|(a, b)| a + 0.01 * b).collect() }, 0.0);
-        assert!(energy(&mid) > 0.05);
-        // dans le second signal, presque toute l'énergie (80 Hz) est supprimée : après normalisation,
-        // le résultat est dominé par le 1 kHz résiduel, donc reste audible mais la forme a changé
-        assert!(low.samples.len() > 22050);
-        let mut lp = Biquad::new("lp", 3000.0, 22050.0, 0.707);
-        let high: Vec<f32> = tone(8000.0, 22050, 0.5).samples.iter().map(|s| lp.run(*s)).collect();
-        let e_high = high.iter().map(|s| s * s).sum::<f32>() / high.len() as f32;
-        assert!(e_high < 0.125 * 0.2, "aigus insuffisamment filtrés : {e_high}");
+        // la voix (1 kHz) passe, compressée et limitée ; 250 ms de silence avant, 450 ms après
+        let w = tone(1000.0, 24000, 1.0);
+        let r = radio_effect(&w, 0.0);
+        assert_eq!(r.samples.len(), w.samples.len() + 6000 + 10800);
+        assert!(r.samples[..5900].iter().all(|s| s.abs() < 1e-3), "silence au début");
+        let mid = Wav { rate: 24000, samples: r.samples[6000 + 4800..6000 + 19200].to_vec() };
+        assert!(energy(&mid) > 0.01, "voix audible et compressée : {}", energy(&mid));
+        assert!(r.samples.iter().all(|s| s.abs() <= 0.9 + 1e-6), "limiteur à 0,9");
+        // un son faible ressort plus fort (compresseur + gain)
+        let quiet = radio_effect(&Wav { rate: 24000, samples: tone(1000.0, 24000, 1.0).samples.iter().map(|s| s * 0.02).collect() }, 0.0);
+        assert!(energy(&quiet) > energy(&Wav { rate: 24000, samples: tone(1000.0, 24000, 1.0).samples.iter().map(|s| s * 0.02).collect() }) * 2.0);
+        // graves (80 Hz) et aigus (8 kHz) fortement atténués
+        let low = radio_effect(&tone(80.0, 24000, 1.0), 0.0);
+        let high = radio_effect(&tone(8000.0, 24000, 1.0), 0.0);
+        assert!(energy(&low) < energy(&r) * 0.3 && energy(&high) < energy(&r) * 0.3, "{} {} {}", energy(&low), energy(&high), energy(&r));
+        // souffle présent sur le silence quand il est demandé
+        let n = radio_effect(&tone(1000.0, 24000, 0.2), 0.04);
+        let lead = Wav { rate: 24000, samples: n.samples[..5000].to_vec() };
+        assert!(energy(&lead) > 1e-6 && energy(&lead) < 1e-3, "souffle discret : {}", energy(&lead));
     }
 }

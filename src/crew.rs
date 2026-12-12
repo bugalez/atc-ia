@@ -14,7 +14,8 @@ pub struct Cabin {
 
 impl Cabin {
     /// Renvoie l'annonce à faire maintenant, s'il y en a une.
-    pub fn update(&mut self, t: &Tracker, gear_down: bool) -> Option<&'static str> {
+    /// `parked` : arrêté au poste (frein de parc ou moteurs coupés) ; le débarquement n'est annoncé qu'à ce moment.
+    pub fn update(&mut self, t: &Tracker, gear_down: bool, parked: bool) -> Option<&'static str> {
         let s = t.s.as_ref()?;
         let c = &t.clr;
         let (key, msg): (&'static str, &'static str) = if !t.been_airborne {
@@ -25,7 +26,7 @@ impl Cabin {
             } else { return None }
         } else if t.phase == Phase::Approach && gear_down && s.agl_ft < 4000.0 && !self.done.contains("atterrissage") {
             ("atterrissage", "Commandant, cabine parée pour l'atterrissage.")
-        } else if t.phase == Phase::Arrived && !self.done.contains("arrivee") {
+        } else if t.phase == Phase::Arrived && parked && !self.done.contains("arrivee") {
             ("arrivee", "Commandant, portes désarmées, débarquement en cours. Merci pour ce vol !")
         } else { return None };
         self.done.insert(key);
@@ -58,6 +59,17 @@ const AIRLINES_FR: [(&str, &str); 8] = [("Air France", "AFR"), ("Transavia", "TV
     ("Corsair", "CRL"), ("Lufthansa", "DLH"), ("Speedbird", "BAW"), ("Swiss", "SWR")];
 const AIRLINES_US: [(&str, &str); 8] = [("Delta", "DAL"), ("United", "UAL"), ("American", "AAL"), ("Southwest", "SWA"),
     ("Alaska", "ASA"), ("Jetblue", "JBU"), ("Air Canada", "ACA"), ("Qantas", "QFA")];
+
+/// Préfixe OACI de la compagnie d'un indicatif du trafic (« Delta 412 » → DAL, « DAL412 » → DAL).
+pub fn airline_icao(callsign: &str) -> Option<&'static str> {
+    let c = callsign.trim();
+    AIRLINES_FR.iter().chain(AIRLINES_US.iter())
+        .find(|(name, icao)| {
+            c.to_lowercase().starts_with(&name.to_lowercase())
+                || (c.len() > 3 && c[..3].eq_ignore_ascii_case(icao) && c[3..].starts_with(|ch: char| ch.is_ascii_digit()))
+        })
+        .map(|(_, icao)| *icao)
+}
 
 fn spoken(n: u32) -> String {
     const D: [&str; 10] = ["zéro", "un", "deux", "trois", "quatre", "cinq", "six", "sept", "huit", "neuf"];
@@ -115,6 +127,12 @@ impl Traffic {
     }
 
     /// Échanges des deux dernières minutes, pour le contexte du contrôleur.
+    /// Un autre avion vient d'être autorisé à décoller ou atterrir (moins de `secs` secondes) : piste occupée.
+    pub fn runway_busy(&self, secs: u64) -> bool {
+        self.recent.iter().any(|(t, m)| t.elapsed() < Duration::from_secs(secs)
+            && (m.contains("autorisé décollage") || m.contains("autorisé atterrissage")))
+    }
+
     pub fn context(&self) -> Vec<String> {
         self.recent.iter().map(|(t, m)| format!("il y a {} s : {m}", t.elapsed().as_secs())).collect()
     }
@@ -130,6 +148,9 @@ mod tests {
         assert!(c.atc.contains("27") && c.pilot.contains("27"));
         assert!(t.update("TWR", false, Some("27"), false, false).is_none()); // pas deux de suite
         assert_eq!(t.context().len(), 1);
+        assert!(!t.runway_busy(60) || t.recent[0].1.contains("autorisé"));
+        t.recent.push((Instant::now(), "Delta 1, piste 06R, autorisé décollage".into()));
+        assert!(t.runway_busy(60));
         let mut t = Traffic { next: Instant::now(), last_kind: "TWR".into(), recent: vec![] };
         let c = t.update("TWR", false, Some("06R"), false, true).unwrap();
         assert!(c.atc.contains("maintenez"), "{}", c.atc);

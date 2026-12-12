@@ -1,6 +1,6 @@
 # Contrôleur aérien IA pour X-Plane (Rust)
 
-Version **3.6.2**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
+Version **3.6.7**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
 
 **Ubuntu (Linux)** : `bash installer_ubuntu.sh` dans le dossier atc-ia, puis `./lancer_ubuntu.sh`. Les voix sont des voix d'IA Piper, installées au premier lancement (≈ 150 Mo). Détails dans le guide PDF, section 17.
 
@@ -14,7 +14,7 @@ Un contrôleur aérien qui suit ton avion dans X-Plane 11/12 et te répond à la
 - **Incidents** : chaque faute est mémorisée et transmise à tous les contrôleurs, qui doivent la régulariser avant toute autre chose (dégager la piste, revenir au point d'arrêt…) et donner la suite (compte rendu). L'instructeur t'explique la faute sur le moment.
 - **Surveillance par règles** (sans IA) : roulage sans autorisation, incursion de piste, décollage non autorisé, écart ou dépassement d'altitude, mauvais code transpondeur, transferts de fréquence après le décollage et à l'arrivée, atterrissage sans autorisation.
 - **IA** : vérifie tes collationnements et parle en phraséologie française (ou anglaise OACI). Fonctionne avec Claude, DeepSeek (ou toute API au format OpenAI), Ollama (local, gratuit), ou en mode `mock` pour tester sans IA.
-- **Voix** : voix Windows (Paul, Julie, Hortense, David, Mark…) ou **voix Piper** (plus naturelles, gratuites, sur ton PC). L'ATC parle avec un **effet radio**, avec une voix différente par position (Prévol, Sol, Tour…). L'instructeur parle avec une voix claire, distincte de celle de l'ATC.
+- **Voix** : **voix VoiceStudio** (voix clonées, générées sur ton PC, 3.6.3), voix Windows (Paul, Julie, Hortense, David, Mark…) ou **voix Piper** (gratuites, sur ton PC). L'ATC parle avec un **effet radio**, avec une voix différente par position (Prévol, Sol, Tour…). L'instructeur parle avec une voix claire, distincte de celle de l'ATC.
 - **Instructeur** : corrige ta phraséologie, répond à tes questions en vol avec les données réelles de l'avion, contrôle la stabilisation de l'approche à 1000 et 500 ft, juge le toucher et fait un débriefing après l'atterrissage.
 - **Consommation** : environ 6 Mo de mémoire.
 
@@ -134,10 +134,28 @@ Le plus simple : lance le programme, puis remplis l'onglet **Configuration** de 
 
 Dans **Configuration → Voix** :
 - choisis une voix pour l'ATC en français, une pour l'ATC en anglais et une pour l'instructeur. Le bouton **▶ Tester** te fait écouter chacune. Avec « Automatique », c'est Paul pour l'ATC et Julie pour l'instructeur ;
-- **Effet radio** : bande étroite, souffle et « kshh » de squelch sur la voix de l'ATC ;
+- **Effet radio** : bande étroite (300–3200 Hz), compression, saturation douce et léger souffle sur la voix de l'ATC, avec un court silence avant et après. Le souffle se règle avec `voice.radio_noise` (0,04 par défaut, 0 pour aucun) ;
 - **Une voix différente par position** : la Prévol, le Sol et la Tour n'ont pas la même voix. Avec peu de voix installées, le programme varie aussi la hauteur et le débit ;
 - **Voix Piper** : elles ne sont plus choisies d'office, seulement si tu les sélectionnes. Si Piper plante, le programme passe en voix Windows pour le reste de la session. Coche les voix voulues, puis clique sur **Télécharger les voix cochées**. Le moteur (≈ 22 Mo) et les voix (≈ 60 Mo chacune) viennent uniquement des sources officielles (GitHub de Piper, Hugging Face), en https. Une fois installées, elles apparaissent dans les listes. Le bouton **Supprimer** retire une voix installée. `fr_FR-mls-medium` contient 125 voix, mais de qualité inégale (livres audio d'amateurs) : préfère **fr_FR-upmc-medium** (Jessica, Pierre) ou **fr_FR-siwis-medium**, plus propres ;
 - **Chiffres** : à l'écran, les nombres restent en chiffres (121.650, FL120, 27L, 4521). Juste avant la voix, ils sont transformés en mots à la façon radio (« un deux un décimal six cinq », « niveau un deux zéro », « deux sept gauche »), et les indicatifs codés sont épelés (TN7 → « Tango November sept »). Un court silence au début évite que la première syllabe soit coupée.
+
+#### Voix VoiceStudio (3.6.3)
+
+VoiceStudio fait parler le contrôle, le copilote et les pilotes du trafic avec tes voix clonées, sur le PC (`http://localhost:3900`).
+
+- **Lancement automatique (3.6.5)** : si VoiceStudio est fermé, ATC IA le lance au démarrage (commande `voicestudio`) et attend qu'il soit prêt, jusqu'à 2 minutes (console : « VoiceStudio fermé : je le lance… », puis « VoiceStudio démarré en … s »). En quittant ATC IA (Ctrl+C, `/q`), il le referme, seulement s'il l'a lancé lui-même. Réglages : `autostart`, `start_command`, `start_wait_s`, `close_on_exit` dans `voice.voicestudio`. Ce que VoiceStudio affiche pendant son démarrage est noté dans `voicestudio-demarrage.log` (dossier de données).
+
+- **Au démarrage**, la console indique `[Voix] VoiceStudio OK (19 voix) : Prévol …, Tour …, copilote …`, ou `VoiceStudio absent → Piper` s'il est fermé. Puis `VoiceStudio prêt (… s pour charger le modèle)` : ATC IA lui fait générer une courte phrase dès le démarrage (sans la jouer), pour que le premier vrai message ne soit pas retardé. La première phrase a droit à 60 s, les suivantes à `timeout_s`. ATC IA lit la liste des profils de VoiceStudio à chaque démarrage : une voix ajoutée dans VoiceStudio est utilisable sans recompiler.
+- **Choix des voix** : dans `config.yaml`, section `voice` → `voicestudio` (modèle dans `config.example.yaml`), par le **nom** des profils :
+  - `controllers` : une voix par position (`prevol`, `sol`, `tour`, `depart`, `approche`, `controle`, `atis`) ;
+  - `us_controller` : le contrôleur aux États-Unis, quand le contrôle parle anglais ;
+  - `copilot` : la voix du copilote ;
+  - `pilots_by_airline` : les voix des pilotes selon le préfixe OACI de leur compagnie (`BAW: [Pilote_UK_1, Pilote_UK_2_f]`) ; `pilots_reserve` pour les autres compagnies. Un même avion garde toujours la même voix.
+- **Langue** : la voix parle la langue du contrôle (Configuration → langue de l'ATC) ; le copilote parle français.
+- **Secours** : si VoiceStudio est fermé, se trompe ou met plus de 10 s (`timeout_s`), la phrase est dite par Piper, et le journal l'indique. VoiceStudio est réessayé une minute plus tard. Un profil absent de VoiceStudio est signalé au démarrage, et ce rôle parle avec Piper.
+- **Moteur** : Configuration → Voix → **Moteur des voix** (VoiceStudio ou Piper) et **Adresse de VoiceStudio**.
+- **PNC (3.6.7)** : Hina, chef de cabine (`PNC_FR_f`), et Moana, au fond de la cabine (`PNC_FR2_f`, « cabine parée… »), sans effet radio. L'instructeur garde sa voix Piper.
+- Licence : le modèle OmniVoice et ses sons sont réservés à un usage non commercial.
 
 La voix ne bloque plus le programme. Quand **COM1 est sur l'ATIS**, le contrôleur et l'instructeur se taisent : leurs messages restent affichés en texte. Par défaut, l'ATIS est celui de X-Plane (laisse sa radio au-dessus de 0). Pour que l'IA le diffuse à la place, coche l'option dans Configuration et mets la radio de X-Plane à 0.
 
@@ -153,6 +171,7 @@ L'instructeur répond en une ou deux phrases, seulement à ce que tu demandes. P
 
 Pour te décharger : « **Copilote, occupe-toi des feux** », « **… des volets** », « **… de la radio** » (ou les trois). Il s'en occupe ensuite seul, selon la phase du vol, et l'encadré « Instructeur et copilote » de l'onglet Radio rappelle ce qu'il gère. « **Copilote, je reprends les feux** » pour reprendre la main.
 - **Feux** : anticollision, roulage, atterrissage et strobes au bon moment.
+- **Ses propres appels (3.6.6)** : même sans la tâche « radio », quand tu lui fais appeler le contrôle (« demande le roulage », « relance la Tour »), il gère la suite de l'échange : il collationne la réponse, passe sur la nouvelle fréquence au transfert (« contactez le Départ 125.200 ») et s'annonce. Dès que tu parles toi-même au contrôle, c'est toi qui reprends. Il n'annonce « établi » qu'une fois le LOC capté ; avant, il te dit « Pas encore établi » et appelle tout seul à la capture.
 - **Volets** : rentrée en montée, sortie en approche selon la vitesse. Le Magknight refuse ses commandes de volets : il t'annonce alors « Vitesse vérifiée : volets 5 », et c'est toi qui les sors.
 - **Radio** : quand tu parles toi-même au contrôleur, c'est toi qui collationnes : il n'appelle pas à ta place pendant une minute. Il ne collationne pas un ordre absurde (remonter de plusieurs milliers de pieds en approche) et te le signale. Un « contactez le Départ » reçu au sol, ou « rappelez la Tour au point d'arrêt » au parking, est noté et fait au bon moment. « on attend » suspend ses appels (il répond toujours au contrôle), « vas-y » les reprend. Il n'appelle que ce qui correspond à la position réelle de l'avion (la Tour au point d'arrêt, le Départ en vol). Quand tu règles toi-même une fréquence (l'ATIS), il te laisse une minute et demie. « Copilote, écoute l'ATIS » : il te donne la lettre, le QNH, le vent et la piste. Il appelle lui-même dans l'ordre et te dit seulement ce qu'il fait. Il demande la clairance au Prévol, collationne et affiche le transpondeur, demande le repoussage, puis le roulage une fois le repoussage terminé. Il appelle la Tour une fois arrêté au point d'arrêt, change lui-même de fréquence quand le contrôleur le demande (« Je passe sur le Sol, 121.650 »), et appelle le Sol après l'atterrissage. Sa voix est toujours différente de celle du contrôleur.
 
@@ -167,9 +186,10 @@ Le copilote suit tes consignes, même quand le contrôle demande autre chose.
 - **Il répond toujours** : chaque phrase reçoit une réponse. S'il ne peut pas faire ce que tu demandes, il le dit (jamais un « Check » dans le vide). Une demande radio trop courte ou ambiguë : il te demande de préciser au lieu d'appeler.
 - « **Négatif** » juste après une annonce : il annule le collationnement prévu.
 - « **Tais-toi** », « silence », « stop » : il se tait et n'appelle plus. « **Vas-y** » lui rend la parole.
-- « **Copilote, préviens la cabine…** » : il appelle le chef de cabine, qui répond.
+- « **Copilote, préviens la cabine…** », « contacte PNC », « demande à Hina… » : il appelle le chef de cabine à l'interphone (jamais à la radio), qui répond.
 - « Copilote, traduis », « j'ai rien compris », « c'est quoi … » : c'est l'instructeur qui explique.
-- Une autorisation de décollage ou d'atterrissage est toujours collationnée, même si le contrôle dit « correct » tout de suite.
+- Une autorisation de décollage ou d'atterrissage est toujours collationnée, même si le contrôle dit « correct » tout de suite. De même pour « alignez-vous et attendez » et « maintenez position » (« alignons-nous piste 06R et attendons, TN7 »).
+- **Tour (3.6.6)** : elle ne te fait plus attendre pour un trafic qui n'existe pas. Au point d'arrêt elle t'aligne ; aligné et arrêté 20 s sans trafic, elle t'autorise au décollage d'elle-même.
 
 ### Copilote, chef de cabine et trafic
 
@@ -344,10 +364,11 @@ target\release\faux-xplane.exe --scenario approche --lat 49.0 --lon 2.52 --hdg 2
 | `src/web.rs` + `ui/index.html` | deuxième écran : serveur, sécurité, page Radio / Instructeur / Configuration |
 | `src/audio.rs` | fichiers WAV et effet radio |
 | `src/piper.rs` | voix Piper : installation sécurisée, synthèse |
+| `src/voicestudio.rs` | voix VoiceStudio : profils, synthèse par l'API locale, secours Piper |
 | `src/fms.rs` | lecture des plans de vol .fms |
 | `src/mic.rs` | micro, alternat (clavier, joystick, page), enregistrement |
 | `src/whisper.rs` | reconnaissance vocale Whisper : installation sécurisée, serveur local |
-| `src/voice.rs` | voix Windows et Piper, choix d'une voix par rôle et par position, file d'attente |
+| `src/voice.rs` | voix Windows, Piper et VoiceStudio, choix d'une voix par rôle, par position et par compagnie, file d'attente |
 | `src/main.rs` | boucle principale |
 
 ## Limites connues

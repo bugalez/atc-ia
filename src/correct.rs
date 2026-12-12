@@ -272,11 +272,23 @@ impl Corrector {
     }
 
     pub fn fix(&self, text: &str) -> String {
+        // « l'hôtesse de cabine » : la personne, pas le point OTTES (mis de côté le temps des corrections)
+        let cabin_ctx = { let l = text.to_lowercase(); ["cabine", "pnc", "steward", "hôtesse de", "hotesse de"].iter().any(|k| l.contains(k)) };
+        let s = if cabin_ctx { text.replace("hôtesse", "\u{1}h\u{1}").replace("Hôtesse", "\u{1}H\u{1}") } else { text.to_string() };
+        let out = self.fix_inner(&s);
+        out.replace("\u{1}h\u{1}", "hôtesse").replace("\u{1}H\u{1}", "Hôtesse")
+    }
+
+    fn fix_inner(&self, text: &str) -> String {
         let mut s = text.to_string();
         for (re, to) in self.user.iter().chain(&self.rules) { s = re.replace_all(&s, to.as_str()).into_owned(); }
         // « Ire up, trois vertes » : train sorti
         if s.to_lowercase().contains("vert") {
             if let Ok(re) = Regex::new(r"(?i)\bire\s*up\b") { s = re.replace_all(&s, "gear down").into_owned(); }
+        }
+        // « affirmatif » mal entendu (« spérmatif », « Fermatif », 6/12 17:18:07 et 17:39:12)
+        if let Ok(re) = Regex::new(r"(?i)\b(sp[eé]rmatif|fermatif|af[eé]rmatif|afirmatif|affirmati[fv]e?|a?ff?irmatif)\b") {
+            s = re.replace_all(&s, "affirmatif").into_owned();
         }
         // mot par mot : indicatif, stations, codes OACI
         let word_re = Regex::new(r"[\p{L}\p{N}]+").unwrap();
@@ -557,6 +569,14 @@ mod tests {
     fn c() -> Corrector {
         Corrector::new("Tahiti 7", &["KLAX".into()], &["Prévol", "Sol", "Tour", "Départ", "Approche"],
                        "Air Tahiti Nouille = Air Tahiti Nui")
+    }
+    #[test]
+    fn affirmatif_et_hotesse() {
+        let mut k = c();
+        k.add_fixes(&["OTTES".into()]);
+        assert_eq!(k.fix("spérmatif."), "affirmatif.");
+        assert_eq!(k.fix("Fermatif"), "affirmatif");
+        let f = k.fix("il faudra corriger la voix de l'hôtesse de cabine"); assert!(f.contains("hôtesse de cabine"), "{f}");
     }
     #[test]
     fn vocabulaire_cockpit_et_points() {

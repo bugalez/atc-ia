@@ -52,11 +52,53 @@ llm:
 voice:
   tts_enabled: true              # voix activées
   rate: 1                        # vitesse de parole (-10 à 10)
-  radio_effect: true             # son « radio » (grésillement) sur l'ATC
+  radio_effect: true             # son « radio » (bande étroite, compression, souffle) sur l'ATC
   per_station: true              # une voix différente par position (Prévol, Sol, Tour...)
   atc_fr: ""                     # vide = automatique ; ex. "windows:Microsoft Paul" ou "piper:fr_FR-upmc-medium#1"
   atc_en: ""                     # ex. "windows:Microsoft David"
   instructor: ""                 # ex. "windows:Microsoft Julie"
+  radio_noise: 0.04              # souffle de l'effet radio (0 = aucun)
+  # Moteur des voix du contrôle, du copilote et du trafic : voicestudio ou piper.
+  # VoiceStudio fermé, en erreur ou trop lent : Piper parle à sa place (le journal l'indique).
+  engine: voicestudio
+  voicestudio:
+    url: http://localhost:3900
+    autostart: true              # VoiceStudio fermé au démarrage d'ATC IA : il le lance et attend qu'il soit prêt
+    start_command: voicestudio   # commande de lancement (le programme de ~/.local/bin)
+    start_wait_s: 120            # attente maximale de son démarrage (s)
+    close_on_exit: true          # le fermer en quittant ATC IA (seulement s'il l'a lancé)
+    timeout_s: 10                # délai maximal par phrase (s)
+    seed: 42                     # graine fixe : une voix sonne toujours pareil
+    # noms des profils VoiceStudio (ATC IA lit leurs identifiants au démarrage)
+    controllers:
+      prevol: ATC_FR_Sol
+      sol: ATC_FR_Sol
+      tour: ATC_FR_Tour_f
+      depart: ATC_FR_Approche
+      approche: ATC_FR_Approche
+      controle: ATC_FR_Controle
+      atis: ATC_FR_Controle
+    us_controller: ATC_US_Approche   # contrôle en anglais aux États-Unis (K…, P…)
+    copilot: Copilote_FR_f
+    cabin: PNC_FR_f              # Hina, chef de cabine (interphone, sans effet radio)
+    cabin2: PNC_FR2_f            # second PNC, fond de cabine (« cabine parée… »)
+    pilots_by_airline:           # préfixe OACI → voix (une par avion, toujours la même)
+      AFR: [Pilote_FR_1, Pilote_FR_2, Pilote_FR_3]
+      TVF: [Pilote_FR_2, Pilote_FR_1]
+      BAW: [Pilote_UK_1, Pilote_UK_2_f]
+      VIR: [Pilote_UK_2_f, Pilote_UK_1]
+      EZY: [Pilote_UK_1, Pilote_UK_2_f]
+      UAL: [Pilote_US_1, Pilote_US_2_f]
+      DAL: [Pilote_US_2_f, Pilote_US_1]
+      AAL: [Pilote_US_1, Pilote_US_2_f]
+      QFA: [Pilote_AUS, Pilote_AUS_f]
+      AIC: [Pilote_IND]
+      CCA: [Pilote_CHN]
+      CES: [Pilote_CHN]
+      JAL: [Pilote_JPN_f]
+      ANA: [Pilote_JPN_f]
+      AFL: [Pilote_RUS]
+    pilots_reserve: [Pilote_US_1, Pilote_UK_1, Pilote_AUS, Pilote_IND, Pilote_US_2_f, Pilote_UK_2_f]
 
 instructor:
   enabled: true                  # questions « ? ... », portes 1000/500 ft, toucher, débriefing

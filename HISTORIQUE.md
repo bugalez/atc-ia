@@ -3,6 +3,84 @@
 La version s'affiche au démarrage dans la console (`[ATC IA] version …`) et en haut à gauche de la page de contrôle.
 Le numéro suit la règle : **majeure.mineure.correctif** (ex. 2.0.0).
 
+## 3.6.7 — 6 décembre 2026
+Voix des PNC, et corrections après le vol KLAX → KLAX du 6 décembre (16:50 à 17:54, fait encore en 3.6.5).
+
+- **Deux PNC avec des voix VoiceStudio** : Hina, chef de cabine (`PNC_FR_f`), et Moana, au fond de la cabine (`PNC_FR2_f`), qui annonce « cabine parée pour le décollage / l'atterrissage ». Voix d'interphone, sans effet radio ; Piper en secours. Réglages : `voice.voicestudio.cabin` et `cabin2`, prénom du second PNC dans `crew.cabin_name2` (Configuration → Chef de cabine). La console de démarrage cite les deux voix.
+- **Cabine jamais à la radio** : « contacte PNC », « l'hôtesse », le prénom des PNC → interphone (17:41:37 : « Tour, TN7, demande information cabine »). « L'hôtesse de cabine » n'est plus changée en OTTES (17:49:02).
+- **Collationnement d'une autorisation de décollage ou d'atterrissage** : toujours avec la piste, sans les mots du contrôleur (« collationnez », « négatif ») ; fin de la boucle de 17:41:48 à 17:42:13.
+- **Altitude** : le copilote n'affiche plus une altitude plus basse que l'autorisation ; il la rappelle et propose de demander la descente (17:38:26 : 1800 ft affichés avec 3600 autorisés).
+- **Relire une clairance n'est pas une consigne** : « Descendons 6000 pieds pour WAKER » ne déclenche plus « Je collationne, ou je négocie ? » (17:35:17).
+- **« Non, rappelle l'approche… »** : la check-list attend et la demande est faite (17:37:40).
+- **Check-lists** : une liste repoussée est reproposée 90 s plus tard si elle a encore lieu d'être ; posés, la Landing (comme Descent et Approach) n'est plus lue, l'After landing est proposée (17:43:33). Une liste lancée d'un bouton de la page est notée dans le journal (« (bouton de la page) … »), pour comprendre les départs « tout seuls » de 17:26:53, 17:31:31 et 17:46:49.
+- **Micro** : « spérmatif », « Fermatif » = affirmatif (17:18:07, 17:39:12). Avec la vérification avant émission, une phrase pour l'équipage dite sur l'alternat radio (« Contacte la cabine… ») part directement à l'interphone (17:11:50, 17:13:02).
+- **Copilote à jour** : il connaît la dernière réponse du contrôle (plus de « j'attends leur réponse » après elle, 17:00:15) ; « Repoussage terminé » seulement si l'avion a vraiment reculé de 15 m (17:07:56). Chiffres répétés tels quels (« vitesse 164 », pas « V2 164 ») ; après un « négatif », il demande ce qui est faux (17:10:17–17:10:46).
+- **Instructeur** : il connaît les autorisations en cours et les derniers messages radio (plus de doute sur un décollage donné après « alignez-vous et attendez », 17:19:15). Une question sur ce que fait le copilote (« tu n'as pas entendu ? je t'ai demandé… ») va au copilote (17:50:52).
+- **Phare de roulage** : après l'atterrissage, il reste allumé jusqu'au poste, même en traversant une piste (17:43:17–17:43:37).
+- **Transfert** déjà donné par le contrôleur : pas répété par le radar (Tour à 17:38:55 et 17:39:16).
+- **Pas changé** : l'anticollision au parking (point 18, 17:50:27 et 17:51:18), en attente de l'accord du commandant.
+- **Tests** : 66 tests, dont les voix PNC, le collationnement avec la piste, « affirmatif » et « l'hôtesse de cabine ».
+- Fichiers : `src/main.rs`, `src/voice.rs`, `src/config.rs`, `src/copilot.rs`, `src/checklist.rs`, `src/correct.rs`, `src/tracker.rs`, `src/voicestudio.rs`, `ui/index.html`, `config.example.yaml`, `Cargo.toml`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
+## 3.6.6 — 6 décembre 2026
+Corrections après le vol KLAX → KLAX du 5 décembre (journal de 19:58 à 21:18).
+
+- **Copilote**
+  - **Phrases coupées** (20:02:16 « …avant le déc… ») : sa réponse était coupée à 160 caractères avant d'être dite. Limite portée à 400, et l'IA doit répondre en deux phrases complètes au plus.
+  - **Il suit les échanges qu'il lance** : quand il vient d'appeler le contrôle lui-même, il collationne la réponse et change de fréquence au transfert (« contactez le Départ 125.200 »), puis fait le premier appel. Avant, il ne le faisait qu'avec la tâche « radio » (20:37:27 → 20:41:27, 20:50:49 → 20:57:24, 20:58:25 → 21:00:06, 21:03:19 → 21:05:39). Dès que le commandant parle lui-même au contrôle, c'est de nouveau lui qui gère.
+  - **Instructions de piste toujours collationnées** : « alignez-vous et attendez » → « alignons-nous … et attendons », « maintenez position » → « maintenons position » (20:30:04).
+  - **« Établi » seulement LOC capté** (20:57:54 alors que le LOC était « off », à 2974 m de l'axe) : il dit « Pas encore établi » et fait l'appel tout seul dès la capture.
+  - **Flow** : une commande que l'avion a refusée (« Rentrer les aérofreins », 21:12:08) n'est plus retentée pendant la session ; il la rappelle au commandant.
+- **Tour**
+  - Plus de « maintenez position, trafic au décollage » sans trafic réel (aucun décollage entre 20:00 et 20:36), ni de second « alignez-vous » : au point d'arrêt, alignement ; aligné, autorisation de décollage.
+  - Aligné et arrêté 20 s sans nouvelles ni trafic : la Tour donne d'elle-même le décollage (avant : relance obligatoire, 6 minutes d'attente).
+- **Altitudes** : « maintenez 3600 pieds » donné à un avion nettement plus haut devient « descendez 3600 pieds » (20:56:26).
+- **ATIS** : heure d'observation lisible (« observation de 19 heures 50 UTC » au lieu de « heure 050 dix-neuf »).
+- **Roulage**
+  - Une annonce n'est plus répétée après un recalcul identique (20:21:38 et 20:21:43 « Prochaine à droite sur T »).
+  - À l'arrivée, pas d'itinéraire ni d'annonces avant l'autorisation du Sol (21:03:59), sauf si personne ne la donne 3 minutes après avoir dégagé.
+- **Check-lists** : la Before takeoff n'est plus proposée en roulant tant que la Before start n'est pas faite (elle l'est au point d'arrêt) ; la Before start oubliée est rappelée une fois au début du roulage.
+- **Hina** : « portes désarmées, débarquement » seulement au poste (arrêté, frein de parc serré ou moteurs coupés), plus pendant le roulage (21:04:40).
+- **Liaison FlyWithLua** : l'indicatif de la balise ILS était mal lu (« IP » au lieu de « IGPE »), d'où la fausse alerte de l'instructeur (20:51:01). Le script relit le texte entier. Il est mis à jour au lancement d'ATC IA : redémarre X-Plane (ou recharge les scripts FlyWithLua) une fois.
+- **Suivi de finale** : cap et relèvement que le 787 ne fournit pas affichés « — » au lieu de « crs 0 » et « relèvement +90° ».
+- **Pas changé** : l'anticollision au parking (point 18, 21:15:09–21:15:28), en attente de l'accord du commandant.
+- **Tests** : 65 tests, dont le script Lua avec un FlyWithLua qui rend le texte « à partir de i », « maintenez » → « descendez », collationnements à la première personne, piste occupée par le trafic.
+- Fichiers : `src/main.rs`, `src/copilot.rs`, `src/checklist.rs`, `src/crew.rs`, `src/coach.rs`, `src/xplane.rs`, `xplane/atc_ia_liaison.lua`, `tests/lua/faux_flywithlua.lua`, `Cargo.toml`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
+## 3.6.5 — 5 décembre 2026
+**VoiceStudio lancé et fermé par ATC IA.**
+
+- **Au démarrage** : si VoiceStudio ne répond pas, ATC IA le lance (`voicestudio`, trouvé dans le PATH ou dans `~/.local/bin`), attend qu'il réponde jusqu'à 2 minutes, puis le préchauffe. Console : « VoiceStudio fermé : je le lance… », « VoiceStudio démarre encore (20 s)… », « VoiceStudio démarré en … s ». Échec (commande introuvable, trop long) : message clair, et Piper parle à sa place.
+- **En quittant** (Ctrl+C, `/q`) : VoiceStudio est refermé, seulement s'il a été lancé par ATC IA. Il tourne dans son propre groupe de processus, fermé en entier ; si l'application s'est détachée de son lanceur, elle est retrouvée par son nom (`voicestudio-desktop`). Ctrl+C est maintenant intercepté pour fermer proprement.
+- **Configuration** (`voice.voicestudio`) : `autostart` (oui), `start_command` (`voicestudio`), `start_wait_s` (120), `close_on_exit` (oui). Ce que VoiceStudio écrit au démarrage : `voicestudio-demarrage.log` dans le dossier de données.
+- **Tests** : 65 tests, dont un faux VoiceStudio lancé automatiquement puis refermé. Essai complet : lancé en 4 s, refermé au Ctrl+C.
+- Fichiers : `src/voicestudio.rs`, `src/main.rs`, `src/config.rs`, `config.example.yaml`, `Cargo.toml` (bibliothèque `ctrlc`), `LISEZMOI.md`, `HISTORIQUE.md`.
+
+## 3.6.4 — 5 décembre 2026
+Corrections après le premier essai de la 3.6.3 (journal du 5 décembre, 10:47).
+
+- **Faux atterrissage au démarrage** (10:48:31 : « L'avion est à 0 NM en finale, 0 ft », puis cabine parée pour l'atterrissage, Landing et Parking checklists, débarquement en 3 s). ATC IA était lancé avant X-Plane : à la première lecture, X-Plane a dit « pas au sol » alors que l'avion était posé au parking de KLAX (vol KLAX → KLAX).
+  - Un avion presque immobile (moins de 5 kt, moins de 40 kt indiqués) et à moins de 60 ft du sol est compté au sol, quoi que dise X-Plane (`src/tracker.rs`).
+  - Les 5 premières secondes après la connexion sont ignorées, le temps qu'X-Plane finisse de charger le vol (`src/main.rs`).
+- **Première phrase de VoiceStudio trop lente** (10:48:43 : « délai dépassé → Piper ») : VoiceStudio charge son modèle sur la carte graphique à la première demande.
+  - Préchauffage dès le démarrage : une courte phrase générée sans être jouée, dans un fil à part (la console dit « VoiceStudio prêt (… s pour charger le modèle) »).
+  - La première phrase a droit à 60 s ; les suivantes au délai normal (10 s) (`src/voicestudio.rs`).
+- **Tests** : 64 tests, dont un avion immobile au parking qui reste au sol, et une première phrase lente qui passe.
+- Fichiers : `src/tracker.rs`, `src/main.rs`, `src/voicestudio.rs`, `src/xplane.rs` (fonction de test rendue accessible), `Cargo.toml`, `HISTORIQUE.md`, `LISEZMOI.md`.
+
+## 3.6.3 — 5 décembre 2026
+**Voix VoiceStudio** dans l'ATC (chantier de AGENTS.md § 5).
+
+- **Pourquoi** : les voix Piper butent sur le début des phrases ; le commandant a cloné ses propres voix dans VoiceStudio (modèle OmniVoice, sur la RTX 5080).
+- **Nouveau module `src/voicestudio.rs`** : au démarrage, `GET /health` puis `GET /profiles` (nom → identifiant, rien en dur) ; console « VoiceStudio OK » ou « VoiceStudio absent → Piper ». Chaque phrase : `POST /v1/audio/speech` avec `model: omnivoice`, la langue (French/English) et une graine fixe (42), sans `num_step` ni `guidance_scale`, délai maximal 10 s.
+- **Secours Piper** (`src/voice.rs`) : chaque voix VoiceStudio garde sa voix Piper ; en cas d'absence, d'erreur ou de délai dépassé, Piper dit la phrase et le journal l'indique. Après un échec, VoiceStudio est laissé de côté une minute pour ne pas retarder chaque message. Jamais de silence, jamais de plantage.
+- **Choix des voix dans la configuration** (`config.rs`, `config.example.yaml`, section `voice.voicestudio`) : une voix par position, le contrôleur américain, le copilote, les pilotes du trafic par compagnie (préfixe OACI, `crew::airline_icao`) avec une réserve par hachage stable de l'indicatif. Une configuration plus ancienne prend ces valeurs par défaut.
+- **Effet radio** (`src/audio.rs`) remplacé par les réglages validés : 250 ms de silence avant et 450 ms après, passe-haut 300 Hz et passe-bas 3200 Hz (2 étages), compresseur (−24 dB, ratio 6, 5/60 ms, +8 dB), saturation douce, limiteur à 0,9, souffle rose 400–3000 Hz (`voice.radio_noise`, 0,04). Il s'applique à toutes les voix du contrôle, Piper compris.
+- **Page** : Configuration → Voix, choix du moteur et adresse de VoiceStudio (`ui/index.html`).
+- **Non fait, à décider** : langue choisie selon la compagnie et le pays de l'aéroport (la voix suit pour l'instant la langue du contrôle) ; cache des sons ; VoiceStudio sur un autre PC.
+- **Tests** : 63 tests, dont un faux VoiceStudio (profils, synthèse, absent, trop lent), le plan des voix (Tour, copilote, BAW toujours britannique, réserve stable) et la chaîne complète (file d'attente, effet radio, VoiceStudio fermé → Piper). Essai avec `faux-xplane` sans X-Plane : « VoiceStudio OK (19 voix) », la Prévol parle avec ATC_FR_Sol ; VoiceStudio fermé : « VoiceStudio absent → Piper », sans plantage.
+- Fichiers : `src/voicestudio.rs` (nouveau), `src/voice.rs`, `src/audio.rs`, `src/config.rs`, `src/crew.rs`, `src/main.rs`, `ui/index.html`, `config.example.yaml`, `LISEZMOI.md`, `HISTORIQUE.md`, `Cargo.toml`.
+
 ## 3.6.2 — 5 décembre 2026
 **Liaison avec X-Plane par FlyWithLua**, sans le réseau UDP d'X-Plane.
 

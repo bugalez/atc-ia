@@ -168,6 +168,7 @@ fn for_instructor(text: &str) -> bool {
 /// Début d'un message radio transmis par le copilote (tâche « radio » confiée).
 const COPILOT_RADIO: &str = "[copilote] ";
 const COM1_DATAREF: &str = "sim/cockpit2/radios/actuators/com1_frequency_hz_833";
+const COM2_DATAREF: &str = "sim/cockpit2/radios/actuators/com2_frequency_hz_833";
 
 fn now() -> String {
     // heure locale simplifiée (secondes depuis minuit UTC suffisent pour un journal)
@@ -230,6 +231,37 @@ fn maintain_to_descend(say: &str, alt_ft: f64) -> String {
             format!("{v} {} pieds", &c[1])
         } else { c[0].to_string() }
     }).into_owned()
+}
+
+/// Collationnement à la première personne et indicatif une seule fois, à la fin :
+/// « TN7, roulez point d'arrêt… , TN7 » → « Roulons point d'arrêt…, TN7 » ; « Montez niveau 340 » → « Montons niveau 340 ».
+fn nous_readback(r: &str, cs: &str) -> String {
+    let mut body = r.trim().trim_end_matches(['.', ' ']).to_string();
+    // indicatif en tête (« TN7, … ») et en fin, retirés puis remis une seule fois à la fin
+    loop {
+        let b = body.trim_start();
+        if let Some(rest) = b.strip_prefix(cs) { body = rest.trim_start_matches([',', ' ']).to_string(); } else { break; }
+    }
+    loop {
+        let b = body.trim_end_matches(['.', ' ', ',']);
+        if let Some(rest) = b.strip_suffix(cs) { body = rest.trim_end_matches([',', ' ']).to_string(); } else { body = b.to_string(); break; }
+    }
+    let verbs = [("roulez", "roulons"), ("montez", "montons"), ("descendez", "descendons"), ("contactez", "contactons"),
+        ("maintenez", "maintenons"), ("remontez", "remontons"), ("poursuivez", "poursuivons"), ("rejoignez", "rejoignons"),
+        ("quittez", "quittons"), ("virez", "virons"), ("réduisez", "réduisons"), ("accélérez", "accélérons"),
+        ("traversez", "traversons"), ("dégagez", "dégageons"), ("alignez-vous", "alignons-nous"), ("attendez", "attendons"),
+        ("rappelez", "rappellerons"), ("prenez", "prenons"), ("affichez", "affichons"), ("suivez", "suivons"), ("passez", "passons")];
+    let mut out: Vec<String> = Vec::new();
+    for w in body.split(' ') {
+        let (core, tail) = match w.find(|c: char| c == ',' || c == '.') { Some(i) => (&w[..i], &w[i..]), None => (w, "") };
+        let lc = core.to_lowercase();
+        let rep = verbs.iter().find(|(a, _)| *a == lc).map(|(_, b)| {
+            if core.chars().next().is_some_and(|c| c.is_uppercase()) { capitalize_first(b) } else { b.to_string() }
+        });
+        out.push(format!("{}{tail}", rep.unwrap_or_else(|| core.to_string())));
+    }
+    let body = capitalize_first(out.join(" ").trim());
+    if body.is_empty() { cs.to_string() } else { format!("{body}, {cs}") }
 }
 
 /// Collationnement propre : sans les mots du contrôleur (« collationnez », « négatif », « vous êtes… ») et,
@@ -442,12 +474,24 @@ struct App {
     auto_exchanges: u32,
     /// la dernière émission vers le contrôle vient du copilote : il gère la réponse (collationnement, transfert)
     copilot_on_air: bool,
+    /// aligné sur la piste depuis (autorisation de décollage donnée par la Tour une fois aligné)
+    lined_up_since: Option<Instant>,
+    /// dernière descente proposée par le radar (pas plus d'une toutes les 2 min 30)
+    descent_hint_at: Option<Instant>,
+    /// dernière alerte d'attitude (Bank angle, taux de descente)
+    attitude_alert_at: Option<Instant>,
+    /// dernière fréquence COM2 vue (kHz), pour l'ATIS sur COM2
+    last_com2: i64,
+    /// dernier message du contrôle collationné par le copilote (pour ne pas le recollationner en boucle)
+    last_readback: Option<(String, Instant)>,
     /// derniers messages radio (pour l'instructeur)
     radio_tail: std::collections::VecDeque<String>,
     /// dernière annonce de roulage (pour ne pas la répéter après un recalcul identique)
     taxi_last_say: Option<(String, Instant)>,
     /// « rappelez établi » demandé avant la capture du LOC : (station, message, depuis), envoyé une fois capté
     established_call: Option<(String, String, Instant)>,
+    /// appel « au point d'arrêt » demandé avant d'y être : (station, message, depuis)
+    holding_call: Option<(String, String, Instant)>,
     /// rappels de l'instructeur sur l'ordre radio (une fois chacun) et chronomètres associés
     hints: std::collections::HashSet<&'static str>,
     hold_since: Option<Instant>,
@@ -591,7 +635,9 @@ impl App {
                 let names = procedures::choose(list, rwy, &route, airborne).1;
                 let c = self.chosen_procedure(!airborne, rwy);
                 let mut j = json!({ "piste": rwy,
-                    "propose": c.as_ref().filter(|x| x.2).map(|(p, t, _, _)| match t { Some(t) => format!("{} transition {t}", p.name), None => p.name.clone() }),
+                    // au départ, la SID qui rejoint le premier point de la route est donnée même si le plan ne la nomme pas
+                    // (clairance sans SID à Paris-CDG le 11/12, 20:01:00) ; à l'arrivée, seulement la STAR nommée
+                    "propose": c.as_ref().filter(|x| x.2 || !airborne).map(|(p, t, _, _)| match t { Some(t) => format!("{} transition {t}", p.name), None => p.name.clone() }),
                     "contraintes": c.as_ref().map(|x| x.3.iter().map(|k| k.text()).collect::<Vec<_>>()).unwrap_or_default(),
                     "possibles": names });
                 if !airborne && c.is_none() {
@@ -815,7 +861,8 @@ impl App {
         let Some(f) = self.taxi_follow.as_mut() else { return };
         // annonces du copilote : un virage à 120 m, une piste à traverser à 150 m, l'arrivée à 100 m
         let mut say = vec![];
-        if self.taxi_callouts && s.gs_kt > 2.0 && !f.reversing {
+        // au départ, pas d'annonce moteurs arrêtés (repoussage, démarrage : « Prochaine à droite » le 10/12, 19:42:12)
+        if self.taxi_callouts && s.gs_kt > 2.0 && !f.reversing && (inbound || s.engines) {
             if let Some((d, side, onto, i)) = f.next_turn() {
                 if (40.0..130.0).contains(&d) && f.said.insert(format!("t{i}")) {
                     say.push(format!("Prochaine à {side}{}.", if onto.is_empty() { String::new() } else { format!(" sur {onto}") }));
@@ -863,6 +910,7 @@ impl App {
         self.banner.taxi(Some(line), map.map(|m| (m, r.g("hdg_true"), (lat, lon))));
         // même annonce il y a moins de 45 s (itinéraire recalculé à l'identique) : pas deux fois
         say.retain(|m| !self.taxi_last_say.as_ref().is_some_and(|(x, t)| x == m && t.elapsed() < Duration::from_secs(45)));
+
         if let Some(m) = say.last() { self.taxi_last_say = Some((m.clone(), Instant::now())); }
         if self.copilot.is_some() { for m in say { self.copilot_say(&m); } }
         self.taxi_status = self.guidance();
@@ -1045,6 +1093,18 @@ impl App {
                 }
             }
         }
+        // petit écart (moins de 600 ft) : « vérifiez votre altitude », pas « remontez » (16 598 ft pour 17 000, 11/12 21:15:30)
+        if !s.on_ground {
+            if let (Some(t), Some(c)) = (out["say"].as_str().map(String::from), self.tracker.clr.altitude_ft) {
+                let l = t.to_lowercase();
+                if l.contains("remontez") && (s.alt_ft - c as f64).abs() < 600.0 {
+                    let alt = if c >= 10000 { format!("niveau {}", c / 100) } else { format!("{c} pieds") };
+                    let new = format!("{}, vérifiez votre altitude, maintenez {alt}.", self.fp.callsign_spoken);
+                    log("radar", &format!("(écart de {:.0} ft : « {new} » au lieu de « remontez »)", (s.alt_ft - c as f64).abs()));
+                    out["say"] = json!(new);
+                }
+            }
+        }
         self.guard_floor(&s, out);
         if !s.on_ground || st.kind != "TWR" || self.tracker.been_airborne { return; }
         // « aligné piste 06R » (participe) : c'est un ordre, « alignez-vous »
@@ -1063,6 +1123,21 @@ impl App {
             let hold = l.contains("maintenez position") || l.contains("maintenez au point d'arrêt");
             let lineup_again = l.contains("alignez-vous") && self.tracker.clr.lineup;
             let busy = self.traffic.as_ref().is_some_and(|tr| tr.runway_busy(60));
+            // « alignez-vous et attendez » déjà donné, avion pas encore sur la piste : pas d'autorisation de décollage
+            // dans la foulée (alignement puis décollage 18 s après, sans être aligné, le 10/12 19:53:23–19:53:41) ;
+            // elle viendra une fois aligné (lineup_takeoff_tick)
+            if takeoff && self.tracker.clr.lineup && !self.tracker.clr.takeoff && s.runway.is_none() && !busy {
+                let cs = self.fp.callsign_spoken.clone();
+                let new = if l.contains("collationnement") { format!("{cs}, collationnement correct.") }
+                          else { format!("{cs}, alignez-vous et attendez, je vous rappelle.") };
+                log("radio", &format!("(« {t} » avant que l'avion soit aligné : remplacé par « {new} »)"));
+                out["say"] = json!(new);
+                out["type"] = json!("info");
+                out["reponse_attendue"] = Value::Null;
+                out["a_collationner"] = json!([]);
+                if let Some(o) = out["set"].as_object_mut() { o.remove("takeoff"); }
+                return;
+            }
             if !takeoff && !busy && (hold || lineup_again) && (self.holding_point_now().is_some() || s.runway.is_some()) {
                 if let Some(rwy) = self.planned_runway() {
                     let cs = self.fp.callsign_spoken.clone();
@@ -1315,8 +1390,12 @@ impl App {
             self.ask(&st, Some(&format!("{COPILOT_RADIO}{m}")), None);
             return true;
         }
-        // le commandant reprend la parole : le copilote ne relance plus d'échange automatique
-        self.auto_exchanges = 0;
+        // bouton « Cabine » : on parle directement aux PNC (3.6.8)
+        if let Some(t) = text.strip_prefix(mic::MARK_CABIN) {
+            let t = self.corrector.fix(t.trim());
+            self.cabin_talk(&t);
+            return true;
+        }
         // texte dicté au micro : on corrige les mots mal compris
         let to_instructor = text.starts_with(mic::MARK_INSTR);
         // interphone : tout va au copilote (« Copilote, … » ajouté si la phrase ne le nomme pas déjà)
@@ -1434,6 +1513,9 @@ impl App {
         self.pilot_tx_at = Some(Instant::now());
         // le commandant parle lui-même au contrôle : c'est lui qui gère la suite de l'échange
         self.copilot_on_air = false;
+        // (seule une émission radio du commandant remet le compteur à zéro : une réponse de check-list ne le fait plus,
+        // la boucle de collationnement avec la Tour du 10/12, 19:53:59–19:56:05, venait de là)
+        self.auto_exchanges = 0;
         log("PILOTE", text);
         let Some(st) = resolve_station(&self.tracker, self.strict) else {
             let mut known = vec![];
@@ -1519,6 +1601,16 @@ impl App {
             t == *k || t.starts_with(&format!("{k} ")) || t.starts_with(&format!("{k},")) || t.ends_with(&format!(" {k}"))
         });
         let name = c.lists.iter().find(|l| l.id == id).map(|l| checklist::title(&l.name)).unwrap_or_default();
+        // « négatif, on la fera au point d'arrêt » : reproposée au point d'arrêt, pas 90 s après (10/12 19:48:46)
+        if no && ["point d'arrêt", "point d'arret", "point d'attente", "holding"].iter().any(|k| low.contains(k)) {
+            if !c.at_holding.contains(&id) { c.at_holding.push(id.clone()); }
+            c.remind_later(&id);
+            c.postponed = None;
+            log("INTERPHONE", &format!("Copilote : {text}"));
+            log("Consigne", &format!("{name} checklist au point d'arrêt"));
+            self.copilot_say(&format!("Compris, je te proposerai la {name} checklist au point d'arrêt."));
+            return true;
+        }
         if no && words <= 25 {
             c.proposed = None;
             c.postponed = Some((id.clone(), Instant::now()));
@@ -1549,6 +1641,35 @@ impl App {
         if self.confirm_reply(text) { return; }
         log("INTERPHONE", &format!("Copilote : {text}"));
         let low = text.to_lowercase().replace('’', "'");
+        // un ordre radio clair du commandant lève l'attente (plus de « dis vas-y », 10/12 19:33:12)
+        let neg = low.starts_with("non") || low.starts_with("négatif") || low.contains("n'appelle pas") || low.contains("attends");
+        if !neg && ["appelle", "demande", "contacte", "rappelle", "relance", "tu peux appeler", "tu peux demander"].iter().any(|k| low.contains(k)) {
+            self.radio_hold = false;
+            self.copilot_quiet = false;
+            self.call_refused = None;
+        }
+        // « passe sur l'ATIS », « mets l'ATIS » : fréquence vraiment réglée (COM2, COM1 reste sur le contrôle),
+        // et jamais un ATIS inventé (11/12 19:43:40)
+        if low.contains("atis") && ["passe", "mets", "met ", "règle", "regle", "affiche", "écoute", "ecoute", "radio sur", "sur l'atis", "com"]
+            .iter().any(|k| low.contains(k)) && !low.contains('?') {
+            let on_ground = self.tracker.s.as_ref().is_none_or(|s| s.on_ground);
+            let apt = if self.tracker.been_airborne || !on_ground { self.tracker.dest.clone() } else { self.tracker.origin.clone() };
+            if let Some(a) = apt { if let Some(f) = a.freq_of(&["ATIS"]) {
+                let com1 = low.contains("com 1") || low.contains("com1");
+                if com1 { self.tune_com1_only(f); } else { self.set_com2(f); }
+                self.copilot_say(&format!("ATIS de {} sur {f:.3}, en {} : écoute-le.", a.icao, if com1 { "COM1" } else { "COM2" }));
+                return;
+            } }
+            self.copilot_say("Je ne trouve pas de fréquence ATIS pour cet aéroport.");
+            return;
+        }
+        // « Cabine, … » (ou « Camine », « PNC, … ») au début : ordre pour la cabine, transmis à Hina (11/12 20:27:51)
+        let first_w = low.trim_start().split(|c: char| !c.is_alphanumeric()).next().unwrap_or("");
+        if matches!(first_w, "cabine" | "camine" | "cabin" | "pnc" | "hôtesse" | "hotesse") || low.starts_with("équipage commercial") {
+            self.copilot_say("Je transmets à la cabine.");
+            self.pnc_say("Bien reçu, commandant, c'est fait.");
+            return;
+        }
         let words = low.split_whitespace().count();
         let toks: Vec<String> = low.split(|c: char| !c.is_alphanumeric() && c != 'é' && c != '-').filter(|t| !t.is_empty()).map(String::from).collect();
         // « appelle sans me demander » / « demande-moi avant d'appeler »
@@ -1624,6 +1745,10 @@ impl App {
                 "ton_prenom": prenom,
                 "ton_dernier_appel_radio": self.last_tx.as_ref().map(|(m, t)| format!("« {m} », il y a {} s", t.elapsed().as_secs()))
                     .unwrap_or_else(|| "aucun".into()),
+                "sol": self.tracker.s.as_ref().filter(|s| s.on_ground).map(|s| json!({
+                    "vitesse_kt": s.gs_kt.round(), "phase": format!("{:?}", self.tracker.phase),
+                    "au_point_d_arret": self.holding_point_now().is_some(), "sur_la_piste": s.runway.is_some(),
+                })),
                 "vitesses_notees": { "v1": self.v1, "vr": self.coach.as_ref().and_then(|c| c.vr), "v2": self.coach.as_ref().and_then(|c| c.v2) },
                 // la réponse du contrôle est déjà arrivée : ne jamais dire « j'attends leur réponse » après elle
                 "derniere_reponse_du_controle": self.last_atc.as_ref().map(|(k, m)| format!("{} : « {m} »{}", station_label(k, &self.lang),
@@ -1785,8 +1910,8 @@ impl App {
             if !["contactez", "appelez", "rappelez", "passez avec"].iter().any(|k| say_low.contains(k)) { return None; }
             let kind = [("prévol", "DEL"), ("sol", "GND"), ("tour", "TWR"), ("départ", "DEP"), ("approche", "APP")]
                 .iter().find(|(w, _)| say_low.split(|c: char| !c.is_alphanumeric() && c != 'é').any(|t| t == *w))?.1;
-            let apt = if self.tracker.been_airborne { self.tracker.dest.as_ref() } else { self.tracker.origin.as_ref() };
-            let f = apt?.freq_of(&[kind])?;
+            let apt = self.apt_for(kind);
+            let f = apt.as_ref()?.freq_of(&[kind])?;
             let com1 = self.tracker.s.as_ref().map_or(0.0, |s| s.com1_mhz);
             ((f - com1).abs() > 0.004).then_some(f)
         });
@@ -1841,6 +1966,25 @@ impl App {
                     r = format!("{body}, {}, {cs}", missing.join(", "));
                 }
                 r = clean_readback(&r, out["say"].as_str().unwrap_or(""), &self.fp.callsign_spoken);
+                // transfert : « Contactons le Départ 125.200, TN7 », jamais un premier appel sur l'ancienne fréquence
+                // (« Départ, TN7, en montée » émis sur la Tour, 10/12 19:58:23)
+                if let Some(f) = next_freq {
+                    let who = airport::station_for_freq(f, &[self.tracker.origin.as_ref(), self.tracker.dest.as_ref()])
+                        .map(|st| the_station(&st.kind, &self.lang)).unwrap_or_else(|| "la fréquence".into());
+                    let rl = r.to_lowercase();
+                    let looks_call = ["prévol,", "sol,", "tour,", "départ,", "approche,", "contrôle,"].iter().any(|k| rl.starts_with(k));
+                    if looks_call || !rl.contains(&format!("{f:.3}").replace('.', ".")) && !rl.contains("contact") {
+                        r = format!("Contactons {who} {f:.3}, {}", self.fp.callsign_spoken);
+                    }
+                }
+                r = nous_readback(&r, &self.fp.callsign_spoken);
+                // le contrôleur répète mot pour mot ce qui vient d'être collationné : on ne recollationne pas
+                let norm = say_low.split_whitespace().collect::<Vec<_>>().join(" ");
+                if self.last_readback.as_ref().is_some_and(|(n, t)| *n == norm && t.elapsed() < Duration::from_secs(120)) {
+                    log("radio", "(le contrôle répète un message déjà collationné : pas de nouveau collationnement)");
+                    return;
+                }
+                self.last_readback = Some((norm, Instant::now()));
                 self.auto_exchanges += 1;
                 // le contrôle change l'altitude ou le cap alors que le commandant a donné une consigne : on lui demande
                 let changes = out["set"]["altitude_ft"].as_f64().is_some() || say_low.contains("cap ")
@@ -1922,7 +2066,7 @@ impl App {
     /// Appel radio prévu pour une étape (phraséologie standard), et la fréquence à régler.
     fn step_call(&mut self, step: sequence::Step) -> Option<(String, Option<f64>)> {
         let cs = self.fp.callsign_spoken.clone();
-        let apt = if self.tracker.been_airborne { self.tracker.dest.clone() } else { self.tracker.origin.clone() };
+        let apt = self.apt_for(step.station());
         let freq = apt.as_ref().and_then(|a| a.freq_of(&[step.station()]));
         let label = station_label(step.station(), &self.lang);
         let info = apt.as_ref().map(|a| self.atis_info(a)).and_then(|v| v["lettre"].as_str().map(String::from))
@@ -2028,10 +2172,9 @@ impl App {
 
     /// Fréquences de l'aéroport en cours (pour que le copilote ne confonde pas la Tour et l'Approche).
     fn frequencies_for_copilot(&self) -> Value {
-        let apt = if self.tracker.been_airborne { self.tracker.dest.as_ref() } else { self.tracker.origin.as_ref() };
         let mut m = serde_json::Map::new();
         for (k, name) in [("DEL", "Prévol"), ("GND", "Sol"), ("TWR", "Tour"), ("DEP", "Départ"), ("APP", "Approche"), ("ATIS", "ATIS")] {
-            if let Some(f) = apt.and_then(|a| a.freq_of(&[k])) { m.insert(name.into(), json!(format!("{f:.3}"))); }
+            if let Some(f) = self.apt_for(k).and_then(|a| a.freq_of(&[k])) { m.insert(name.into(), json!(format!("{f:.3}"))); }
         }
         Value::Object(m)
     }
@@ -2101,6 +2244,7 @@ impl App {
             Ok(x) => x,
             Err(e) => { self.copilot_say(&e); return; }
         };
+        let apt = self.apt_for(&kind).or(apt);
         if let (Some(n), true) = (note, announce) {
             // il vient déjà de le dire : pas deux fois
             let just_said = self.last_copilot.borrow().as_ref().is_some_and(|(m, t)| t.elapsed() < Duration::from_secs(6) && *m == n);
@@ -2119,6 +2263,15 @@ impl App {
         if airborne && !loc && low.contains("établi") && !low.contains("pas établi") && !low.contains("non établi") {
             self.copilot_say("Pas encore établi : le LOC n'est pas capté. J'appelle dès qu'il l'est.");
             self.established_call = Some((station.to_string(), message.to_string(), Instant::now()));
+            return;
+        }
+        // « au point d'arrêt » seulement une fois arrivé (annoncé 9 s après un nouveau chemin via Q4, QB7…, 11/12 20:34:14)
+        let on_ground = self.tracker.s.as_ref().is_some_and(|s| s.on_ground);
+        let on_rwy = self.tracker.s.as_ref().is_some_and(|s| s.runway.is_some());
+        if on_ground && !self.tracker.been_airborne && low.contains("point d'arrêt") && self.holding_point_now().is_none() && !on_rwy
+            && self.taxi_follow.as_ref().is_some_and(|f| !f.inbound) {
+            self.copilot_say("On n'est pas encore au point d'arrêt : j'appelle la Tour en y arrivant.");
+            self.holding_call = Some((station.to_string(), message.to_string(), Instant::now()));
             return;
         }
         let label = station_label(&kind, &self.lang);
@@ -2203,7 +2356,10 @@ impl App {
 
     /// Tâche radio confiée : le copilote appelle lui-même, dans l'ordre, et règle le transpondeur.
     fn copilot_radio_tick(&mut self) {
-        if !self.duties.radio { return; }
+        // sans la tâche radio, le copilote termine quand même un transfert qu'il a lui-même lancé
+        // (« Je passe dessus et je l'appelle ? » → « affirmatif » : l'appel partait jamais, 11/12 20:39:03)
+        let duty = self.duties.radio;
+        if !duty && self.held_contact.is_none() && self.deferred_contact.is_none() { return; }
         let Some(s) = self.tracker.s.clone() else { return };
         // le pilote change lui-même de fréquence (bouton de la page ou cockpit) : on le note
         if (s.com1_mhz - self.last_com1).abs() > 0.004 {
@@ -2254,6 +2410,7 @@ impl App {
                 return;
             }
         }
+        if !duty { return; }
         // le commandant parle lui-même au contrôleur : le copilote n'appelle pas à sa place
         if self.pilot_spoke_at.is_some_and(|t| t.elapsed() < Duration::from_secs(45)) { return; }
         let step = sequence::next(&self.tracker);
@@ -2343,8 +2500,11 @@ impl App {
             self.call_ok = None;
             return true;
         }
-        if self.call_refused.as_ref().is_some_and(|(k, t)| k == key && t.elapsed() < Duration::from_secs(60)) { return false; }
         let airborne = self.tracker.s.as_ref().is_some_and(|s| !s.on_ground);
+        // après un « négatif » : un transfert en vol est reproposé au bout d'une minute ; le reste (clairance,
+        // repoussage, roulage…) seulement au bout de 5 minutes (question chaque minute le 10/12, 19:25–19:28)
+        let refused_for = if airborne && key.starts_with("contact") { 60 } else { 300 };
+        if self.call_refused.as_ref().is_some_and(|(k, t)| k == key && t.elapsed() < Duration::from_secs(refused_for)) { return false; }
         // au sol, pendant une check-list, on ne l'interrompt pas avec une question (en vol, un transfert ne peut pas attendre)
         // (sauf le passage au Sol après l'atterrissage : on roule, il faut l'autorisation de roulage)
         let to_ground_after_landing = key.starts_with("contact") && self.tracker.been_airborne;
@@ -2563,6 +2723,44 @@ impl App {
         }
     }
 
+    /// COM2 réglé par le copilote (l'ATIS, sans quitter le contrôle sur COM1).
+    fn set_com2(&mut self, f: f64) {
+        self.xp.set_dataref(COM2_DATAREF, (f * 1000.0).round() as f32);
+        log("radio", &format!("COM2 -> {f:.3} (copilote)"));
+    }
+
+    /// COM1 réglé sans appel (le commandant a demandé l'ATIS sur COM1).
+    fn tune_com1_only(&mut self, f: f64) {
+        self.copilot_tuned_at = Some(Instant::now());
+        self.last_com1 = f;
+        self.xp.set_dataref(COM1_DATAREF, (f * 1000.0).round() as f32);
+        log("radio", &format!("COM1 -> {f:.3} (copilote)"));
+    }
+
+    /// ATIS écouté sur COM2 : diffusé dès que COM2 est sur la fréquence ATIS du départ ou de la destination,
+    /// pendant que COM1 reste sur le contrôle (comme en vrai : l'ATIS de destination en croisière).
+    fn watch_atis_com2(&mut self) {
+        let Some(r) = self.last_raw.as_ref() else { return };
+        let f = (r.g("com2_khz")).round() / 1000.0;
+        let key = (f * 1000.0) as i64;
+        if key == self.last_com2 { return; }
+        self.last_com2 = key;
+        if !self.atis_ia || f < 108.0 { return; }
+        let apt = [self.tracker.origin.as_ref(), self.tracker.dest.as_ref()].into_iter().flatten()
+            .find(|a| a.freq_of(&["ATIS"]).is_some_and(|g| (g - f).abs() < 0.004)).cloned();
+        let Some(a) = apt else { return };
+        // la même fréquence sur COM1 : l'ATIS est déjà diffusé par la voie normale
+        if self.tracker.s.as_ref().is_some_and(|s| (s.com1_mhz - f).abs() < 0.004) { return; }
+        log("radio", &format!("COM2 sur l'ATIS de {} ({f:.3})", a.icao));
+        let st = airport::Station { kind: "ATIS".into(), icao: a.icao.clone(), mhz: f };
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let (h, m) = ((secs / 3600) % 24, (secs / 60) % 60 / 10 * 10);
+        self.ask(&st, None, Some(&format!("Le pilote écoute l'ATIS de {} sur COM2. Diffuse le message ATIS complet de {} \
+            (lettre d'information, heure d'observation écrite exactement « observation de {h} heures {m:02} UTC », piste en service, \
+            vent, visibilité, nuages, température, QNH), sans indicatif d'avion. Termine par « Annoncez à votre premier contact \
+            que vous avez l'information … ».", a.icao, a.icao)));
+    }
+
     /// Le copilote règle COM1 puis fait le premier appel sur la nouvelle fréquence.
     fn tune(&mut self, f: f64, call: String) {
         self.copilot_said.remove("wait_pilot_freq");
@@ -2706,8 +2904,19 @@ impl App {
         self.ask(&st, None, Some(&ev));
     }
 
-    /// Le Départ ne garde pas l'avion indéfiniment : en arrivée (ou après 10 min sans échange en palier),
-    /// il le transfère à l'Approche, qui proposera la descente.
+    /// Aéroport dont dépend une position de contrôle : le Départ est toujours celui de l'aéroport de départ ;
+    /// en vol, les autres positions suivent l'aéroport le plus proche (après un rechargement de la configuration en
+    /// montée, le copilote passait sur la fréquence de Brest au lieu du Départ de Paris, 11/12 20:41:34).
+    fn apt_for(&self, kind: &str) -> Option<airport::Airport> {
+        let (o, d) = (self.tracker.origin.clone(), self.tracker.dest.clone());
+        if !self.tracker.been_airborne || kind == "DEP" { return o.or(d); }
+        let near_origin = self.tracker.s.as_ref().is_some_and(|s| match (s.dist_origin_nm, s.dist_dest_nm) {
+            (Some(a), Some(b)) => a < b && a < 60.0,
+            _ => false,
+        }) && self.tracker.phase == tracker::Phase::Departure;
+        if near_origin { o.or(d) } else { d.or(o) }
+    }
+
     fn push_tail(&mut self, m: String) {
         self.radio_tail.push_back(m);
         while self.radio_tail.len() > 12 { self.radio_tail.pop_front(); }
@@ -2729,18 +2938,33 @@ impl App {
     fn lineup_takeoff_tick(&mut self) {
         let Some(s) = self.tracker.s.clone() else { return };
         let c = &self.tracker.clr;
-        if !s.on_ground || self.tracker.been_airborne || !c.lineup || c.takeoff || s.runway.is_none() || s.gs_kt > 2.0 {
+        if !s.on_ground || self.tracker.been_airborne || !c.lineup || c.takeoff || s.runway.is_none() || s.gs_kt > 30.0 {
             self.hints.remove("auto_takeoff");
+            self.lined_up_since = None;
             return;
         }
+        // aligné depuis 10 s (arrêté ou en train de finir l'alignement)
+        let since = *self.lined_up_since.get_or_insert_with(Instant::now);
+        if since.elapsed() < Duration::from_secs(10) { return; }
         if web::is_thinking() || !self.radio_queue.is_empty() || self.hints.contains("auto_takeoff") { return; }
-        if self.last_atc_at.is_some_and(|t| t.elapsed() < Duration::from_secs(20)) { return; }
+        if self.last_atc_at.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) { return; }
         if self.traffic.as_ref().is_some_and(|tr| tr.runway_busy(60)) { return; }
         let Some(st) = resolve_station(&self.tracker, true).filter(|x| x.kind == "TWR") else { return };
         self.hints.insert("auto_takeoff");
         let ev = "L'avion est aligné sur la piste et attend, sans trafic : autorise-le au décollage (piste, vent, « autorisé décollage »).";
         log("radar", ev);
         self.ask(&st, None, Some(ev));
+    }
+
+    /// Appel « au point d'arrêt » demandé trop tôt : il part à l'arrivée au point d'arrêt (10 min au plus).
+    fn holding_tick(&mut self) {
+        let Some((_, _, since)) = self.holding_call.as_ref() else { return };
+        if self.tracker.been_airborne || since.elapsed() > Duration::from_secs(600) { self.holding_call = None; return; }
+        let arrived = self.holding_point_now().is_some() || self.tracker.s.as_ref().is_some_and(|s| s.runway.is_some());
+        if !arrived { return; }
+        let (station, message, _) = self.holding_call.take().unwrap();
+        self.copilot_say("Point d'arrêt : j'appelle la Tour.");
+        self.copilot_custom_call(&station, &message, false);
     }
 
     /// « Rappelez établi » en attente : l'appel part dès que le LOC est capté (10 min au plus, en vol).
@@ -2754,20 +2978,95 @@ impl App {
         self.copilot_custom_call(&station, &message, false);
     }
 
+    /// Fréquence du Contrôle en route (les fichiers d'X-Plane n'ont pas celles des centres) : une fréquence fixe
+    /// par destination, au pas de 8,33 kHz, entre 125 et 135 MHz.
+    fn ctr_freq(&self) -> f64 {
+        let icao = self.tracker.dest.as_ref().map(|a| a.icao.clone()).unwrap_or_default();
+        let h = icao.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+        let ch = (h % 1200) as f64; // 1200 canaux de 8,33 kHz
+        ((125.0 + ch * 0.008_333) * 1000.0 / 5.0).round() * 5.0 / 1000.0
+    }
+
+    /// Le Départ ne garde pas l'avion indéfiniment. Loin de la destination, il le transfère au Contrôle en route
+    /// (palier sans échange) ; près de la destination (moins de 80 NM) ou en arrivée, à l'Approche, qui proposera
+    /// la descente. Le Contrôle, à son tour, transfère à l'Approche à 80 NM (Approche de Brest au niveau 340
+    /// loin de Brest le 11/12, 20:58:04).
     fn departure_handoff_tick(&mut self) {
         if !self.tracker.been_airborne || web::is_thinking() || !self.radio_queue.is_empty() { return; }
         let Some(s) = self.tracker.s.clone() else { return };
         if s.on_ground { return; }
-        let Some(st) = resolve_station(&self.tracker, true).filter(|x| x.kind == "DEP") else { return };
+        let Some(st) = resolve_station(&self.tracker, true).filter(|x| x.kind == "DEP" || x.kind == "CTR") else { return };
         let Some(app) = self.tracker.dest.as_ref().and_then(|a| a.freq_of(&["APP"])) else { return };
-        if (app - st.mhz).abs() < 0.004 || self.hints.contains("dep_to_app") { return; }
+        if (app - st.mhz).abs() < 0.004 { return; }
         let quiet = |secs| self.last_atc_at.is_none_or(|t| t.elapsed() > Duration::from_secs(secs));
-        let level_long = s.vs_fpm.abs() < 300.0 && quiet(600);
-        let arriving = self.tracker.phase == tracker::Phase::Approach && quiet(45);
-        if !(level_long || arriving) { return; }
+        let far = s.dist_dest_nm.is_some_and(|d| d > 80.0);
+        let level_long = s.vs_fpm.abs() < 300.0 && quiet(300);
+        let arriving = (self.tracker.phase == tracker::Phase::Approach || !far) && quiet(45);
+        if st.kind == "DEP" && far && level_long && !self.hints.contains("dep_to_ctr") {
+            self.hints.insert("dep_to_ctr");
+            let f = self.ctr_freq();
+            let ev = format!("L'avion est en palier, loin de la destination : transfère-le au Contrôle en route sur {f:.3} \
+                (« contactez le Contrôle {f:.3} »).");
+            log("radar", &ev);
+            self.ask(&st, None, Some(&ev));
+            return;
+        }
+        if self.hints.contains("dep_to_app") || !arriving { return; }
         self.hints.insert("dep_to_app");
         let ev = format!("L'avion est {} : transfère-le à l'Approche sur {app:.3} pour l'arrivée (« contactez l'Approche \
-            {app:.3} »).", if arriving { "en arrivée" } else { "en palier depuis 10 minutes sans échange" });
+            {app:.3} »).", "en arrivée, à moins de 80 nautiques de la destination");
+        log("radar", &ev);
+        self.ask(&st, None, Some(&ev));
+    }
+
+    /// Alertes d'attitude : « Bank angle » au-delà de 35° d'inclinaison, taux de descente extrême. Annoncées par le
+    /// copilote et expliquées par l'instructeur (inclinaison de −100° et −28 000 ft/min sans un mot, 11/12 21:20).
+    fn attitude_tick(&mut self) {
+        let (Some(s), Some(r)) = (self.tracker.s.clone(), self.last_raw.clone()) else { return };
+        if s.on_ground || r.paused > 0.5 || s.agl_ft < 50.0 { return; }
+        let bank = r.g("bank");
+        let vs = s.vs_fpm;
+        let quiet = self.attitude_alert_at.is_none_or(|t| t.elapsed() > Duration::from_secs(8));
+        if bank.abs() > 35.0 && quiet {
+            self.attitude_alert_at = Some(Instant::now());
+            self.copilot_say("Bank angle, bank angle !");
+            if self.hints.insert("bank_coach") || bank.abs() > 60.0 {
+                self.instructor_say(&format!("Inclinaison {:.0}° {} : remets les ailes à plat{}.", bank.abs(),
+                    if bank < 0.0 { "à gauche" } else { "à droite" },
+                    if r.g("ap_on") > 0.5 { ". Le pilote automatique ne dépasse jamais 30° : vérifie que rien n'agit sur le manche" } else { "" }));
+            }
+        } else if (vs < -6000.0 || (vs < -4000.0 && s.agl_ft < 10000.0)) && quiet {
+            self.attitude_alert_at = Some(Instant::now());
+            self.copilot_say("Sink rate ! Taux de descente !");
+            self.instructor_say(&format!("Vario {vs:.0} ft/min : réduis la descente, remonte doucement le nez."));
+        }
+        if bank.abs() < 20.0 && vs > -2000.0 { self.hints.remove("bank_coach"); }
+    }
+
+    /// Descente gérée par l'Approche (ou le Contrôle) : l'avion trop haut pour sa distance (plan de 3°, + 3000 ft)
+    /// reçoit une nouvelle descente par paliers (laissé au niveau 170 pendant 16 minutes, 15 000 ft à 18 NM le 11/12).
+    fn descent_tick(&mut self) {
+        if !self.tracker.been_airborne || web::is_thinking() || !self.radio_queue.is_empty() { return; }
+        let Some(s) = self.tracker.s.clone() else { return };
+        if s.on_ground || self.tracker.clr.approach || self.tracker.clr.via_star { return; }
+        let Some(d) = s.dist_dest_nm.filter(|d| *d < 120.0) else { return };
+        let Some(st) = resolve_station(&self.tracker, true).filter(|x| x.kind == "APP" || x.kind == "CTR") else { return };
+        if self.descent_hint_at.is_some_and(|t| t.elapsed() < Duration::from_secs(150)) { return; }
+        if self.last_atc_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return; }
+        let field = self.tracker.dest.as_ref().map_or(0.0, |a| a.elev_ft);
+        let profile = field + d * 318.0;
+        // déjà autorisé à descendre assez bas : rien à faire
+        let cleared = self.tracker.clr.altitude_ft.map(|a| a as f64).unwrap_or(s.alt_ft);
+        if s.alt_ft < profile + 4000.0 || cleared < profile + 3000.0 { return; }
+        let target = (((profile + 2000.0) / 1000.0).floor() * 1000.0).max(field + 3000.0).max(3000.0);
+        // au-dessus de 10 000 ft : un niveau de vol ; en dessous : une altitude
+        let say = if target >= 10000.0 {
+            format!("niveau {:03}", (target / 100.0) as i64)
+        } else { format!("{target:.0} pieds") };
+        self.descent_hint_at = Some(Instant::now());
+        let ev = format!("L'avion est haut pour sa distance ({d:.0} NM de la destination, {:.0} ft, autorisé {cleared:.0} ft). \
+            Donne-lui une descente maintenant : « descendez {say} » (respecte les altitudes publiées de la STAR si elle est suivie).",
+            s.alt_ft);
         log("radar", &ev);
         self.ask(&st, None, Some(&ev));
     }
@@ -2826,9 +3125,9 @@ impl App {
         let list = if sid { &self.procs_origin.as_ref()?.sids } else { &self.procs_dest.as_ref()?.stars };
         let (p, t) = procedures::choose(list, rwy, &route, !sid).0?;
         let named = route.iter().any(|w| w.eq_ignore_ascii_case(&p.name));
-        if sid && !named { return None; }
+        // SID non nommée par le plan : celle qui rejoint la route, donnée par le Prévol (ses contraintes s'appliquent)
         let mut cons = p.branch_constraints(rwy, t.as_deref());
-        if !named { cons.retain(|c| route.iter().any(|w| w.eq_ignore_ascii_case(&c.fix))); }
+        if !named && !sid { cons.retain(|c| route.iter().any(|w| w.eq_ignore_ascii_case(&c.fix))); }
         Some((p.clone(), t, named, cons))
     }
 
@@ -3039,7 +3338,12 @@ impl App {
         // une réponse peut être longue (« PFD V2 160, LNAV VNAV active, altitude 4000 ») ; pas un appel radio
         let low_t = text.to_lowercase();
         let radio_call = ["sol,", "tour,", "départ,", "approche,", "prévol,", "sol ", "tour ", "prévol "].iter().any(|k| low_t.starts_with(k));
-        let short = text.split_whitespace().count() <= 14 && !radio_call;
+        // une réponse qui commence par le nom de l'élément (« PFD V2 164, heading 071, altitude 10 000, Flight Director
+        // armé, LNAV VNAV armés ») peut être longue (partie à l'interphone le 10/12, 19:35:46)
+        let item_first = c.run.as_ref().and_then(|r| r.list.items.get(r.idx)).and_then(|it| it.first())
+            .and_then(|n| n.split_whitespace().next()).map(|w| w.to_lowercase()).unwrap_or_default();
+        let starts_item = !item_first.is_empty() && low_t.trim_start().starts_with(&item_first);
+        let short = (text.split_whitespace().count() <= 14 || (starts_item && text.split_whitespace().count() <= 30)) && !radio_call;
         let low = text.to_lowercase();
         // une demande au copilote (« Copilote, donne-moi le code transpondeur », « tu me donnes le squawk ») n'est pas
         // une réponse : la liste attend
@@ -3050,6 +3354,12 @@ impl App {
         // « pas de checklist », « reprends la checklist » : une commande, pas une réponse
         if !waiting || !short || request || is_question(text) || checklist::is_checklist_word(text)
             || (!cs.is_empty() && low.contains(&cs)) || !c.looks_like_answer(text) { return false; }
+        // PFD / MCP : « V2 164 » compris « 8264 » (10/12 19:38:17)
+        let fixed_v2;
+        let text = if ["pfd", "mcp"].contains(&item_first.as_str()) {
+            fixed_v2 = regex::Regex::new(r"\b82(\d{2})\b").map(|re| re.replace_all(text, "V2 1$1").into_owned()).unwrap_or_else(|_| text.to_string());
+            fixed_v2.as_str()
+        } else { text };
         match c.answer(text, &raw, squawk.as_deref()) {
             Some(outs) => { log("PILOTE", &format!("(check-list) {text}")); self.checklist_out(outs); true }
             None => false,
@@ -3195,6 +3505,32 @@ impl App {
     }
 
     /// Le chef de cabine répond (annonce demandée par le commandant).
+    /// Le commandant parle directement à la cabine (bouton « Cabine ») : Hina répond selon le moment du vol.
+    fn cabin_talk(&mut self, text: &str) {
+        if text.is_empty() { return; }
+        log("INTERPHONE", &format!("Cabine : {text}"));
+        let low = text.to_lowercase();
+        let on_ground = self.tracker.s.as_ref().is_none_or(|s| s.on_ground);
+        let question = low.contains('?') || ["état", "prête", "prêt", "information", "où en", "c'est bon", "tout va"].iter().any(|k| low.contains(k));
+        let reply = if question {
+            match (self.tracker.been_airborne, on_ground) {
+                (false, true) => "Commandant, cabine prête : portes fermées, toboggans armés, passagers attachés.",
+                (true, false) => "Commandant, cabine parée pour l'atterrissage, tout le monde est attaché.",
+                (true, true) => "Commandant, on prépare le débarquement, tout va bien en cabine.",
+                (false, false) => "Commandant, tout va bien en cabine.",
+            }
+        } else if low.contains("décollage") || low.contains("décoller") {
+            "Bien reçu, commandant : PNC assis pour le décollage."
+        } else if low.contains("atterrissage") || low.contains("atterrir") {
+            "Bien reçu, commandant : cabine préparée pour l'atterrissage."
+        } else if low.contains("turbulence") {
+            "Bien reçu, commandant : service arrêté, tout le monde s'attache."
+        } else if low.contains("porte") || low.contains("désarm") || low.contains("armez") {
+            "Bien reçu, commandant, c'est fait pour les portes."
+        } else { "Bien reçu, commandant, c'est fait." };
+        self.pnc_say(reply);
+    }
+
     fn pnc_say(&self, msg: &str) {
         log("PNC", &format!("{} : {msg}", self.cabin_name));
         if let Some(v) = &self.voices {
@@ -3293,8 +3629,7 @@ impl App {
         if resume && low.split_whitespace().count() <= 6 { self.set_coach_pause(false); return; }
         let hint = self.planned_runway();
         let step = sequence::next(&self.tracker);
-        let station_freq = (if self.tracker.been_airborne { self.tracker.dest.as_ref() } else { self.tracker.origin.as_ref() })
-            .and_then(|a| a.freq_of(&[step.station()]));
+        let station_freq = self.apt_for(step.station()).and_then(|a| a.freq_of(&[step.station()]));
         let cl = self.checklists.as_ref().map(|c| c.for_coach());
         let meteo = self.meteo_info();
         // contraintes en vigueur (SID, STAR, approche) et résultats au passage des points
@@ -3313,7 +3648,7 @@ impl App {
             "contact_etabli_avec_cette_station": contact,
             "dernier_message_atc": self.last_atc.as_ref().map(|(k, t)| format!("{} : {t}", station_label(k, &self.lang))),
             "il_y_a_s": self.last_atc_at.map(|t| t.elapsed().as_secs()),
-            "copilote_a_la_radio": self.duties.radio,
+            "copilote_a_la_radio": self.duties.radio || self.copilot_on_air,
             // autorisations en cours : un « alignez-vous et attendez » suivi d'un « autorisé décollage » est normal
             "autorisations_en_cours": {
                 "alignement": self.tracker.clr.lineup, "decollage": self.tracker.clr.takeoff,
@@ -3481,14 +3816,59 @@ impl App {
     fn status(&self, connected: bool) -> Value {
         let s = self.tracker.s.as_ref();
         let st = if s.is_some() { resolve_station(&self.tracker, self.strict) } else { None };
+        // 3.6.8 : comme en vrai, on ne montre que les fréquences utiles là où est l'avion ("real": true) ;
+        // la page peut quand même tout afficher (case « Toutes »).
         let mut freqs = vec![];
+        let ph = self.tracker.phase;
+        let dep_icao = self.tracker.origin.as_ref().map(|a| a.icao.clone());
+        let dest_icao = self.tracker.dest.as_ref().map(|a| a.icao.clone());
+        let com1 = s.map(|s| s.com1_mhz).unwrap_or(0.0);
+        let next_f = self.tracker.clr.next_frequency;
+        let same = |a: f64, b: f64| (a - b).abs() < 0.004;
         for a in self.airports() {
+            let is_dest = dest_icao.as_deref() == Some(a.icao.as_str());
+            let is_dep = dep_icao.as_deref() == Some(a.icao.as_str());
+            let dist = s.and_then(|s| if is_dep { s.dist_origin_nm } else if is_dest { s.dist_dest_nm } else { None });
             for kind in ["ATIS", "DEL", "GND", "TWR", "DEP", "APP"] {
                 if let Some(f) = a.freqs.get(kind).and_then(|v| v.first()) {
-                    freqs.push(json!({ "icao": a.icao, "kind": kind, "label": station_label(kind, &self.lang), "mhz": f.mhz }));
+                    let real = match s {
+                        None => true,
+                        Some(st) if st.on_ground => {
+                            // au sol : l'aéroport où l'on est réellement (le plus proche, à moins de 10 NM)
+                            let other = if is_dep { st.dist_dest_nm } else { st.dist_origin_nm };
+                            dist.is_some_and(|d| d < 10.0 && other.is_none_or(|o| d <= o))
+                        }
+                        Some(_) => {
+                            same(f.mhz, com1) || next_f.is_some_and(|n| same(f.mhz, n))
+                                || (is_dep && kind == "DEP" && matches!(ph, tracker::Phase::Departure) && dist.is_some_and(|d| d < 60.0))
+                                || (is_dest && ["ATIS", "APP", "TWR"].contains(&kind)
+                                    && (matches!(ph, tracker::Phase::Approach) || dist.is_some_and(|d| d < 50.0)))
+                        }
+                    };
+                    freqs.push(json!({ "icao": a.icao, "kind": kind, "label": station_label(kind, &self.lang), "mhz": f.mhz, "real": real }));
                 }
             }
         }
+        // en route : le Contrôle (fréquence fictive) quand on y est ou qu'on vient de nous la donner
+        if let (Some(st), Some(d)) = (s, &dest_icao) {
+            let ctr = self.ctr_freq();
+            if !st.on_ground && (same(com1, ctr) || next_f.is_some_and(|n| same(n, ctr))) {
+                freqs.push(json!({ "icao": d, "kind": "CTR", "label": station_label("CTR", &self.lang), "mhz": ctr, "real": true }));
+            }
+        }
+        // avion qui n'est pas à l'aéroport de départ du plan (ex. posé à la destination)
+        let plan_warning = s.filter(|st| st.on_ground && !self.tracker.been_airborne).and_then(|st| {
+            let o = st.dist_origin_nm?;
+            if o < 10.0 { return None; }
+            let at_dest = st.dist_dest_nm.is_some_and(|d| d < 10.0);
+            Some(if at_dest {
+                format!("L'avion est à {} : c'est la destination du plan. Inverse départ et destination, ou importe le nouveau plan SimBrief.",
+                    dest_icao.clone().unwrap_or_default())
+            } else {
+                format!("L'avion est à {o:.0} NM de {} (départ du plan) : vérifie le plan de vol ou importe-le depuis SimBrief.",
+                    dep_icao.clone().unwrap_or_default())
+            })
+        });
         json!({
             "session": true,
             "connected": connected,
@@ -3507,6 +3887,7 @@ impl App {
             "clearances": serde_json::to_value(&self.tracker.clr).unwrap_or_default(),
             "incidents": self.tracker.open_incidents(),
             "freqs": freqs,
+            "plan_warning": plan_warning,
             "vapp": self.coach.as_ref().and_then(|c| c.vapp),
             "instructor": self.coach.is_some(),
             "coach": self.coach.as_ref().map(|c| c.summary_line()),
@@ -3818,7 +4199,7 @@ fn build_app(cfg: &config::Config) -> Result<App, String> {
         taxi_guidance: cfg.atc.taxi_guidance, atis_letter: None, procs_origin, procs_dest,
         copilot, pending: vec![], copilot_tests: Default::default(),
         duties: copilot::Duties::default(), radio_queue: Default::default(), auto_exchanges: 0,
-        copilot_on_air: false, radio_tail: Default::default(), established_call: None, taxi_last_say: None,
+        copilot_on_air: false, lined_up_since: None, descent_hint_at: None, attitude_alert_at: None, last_com2: 0, last_readback: None, radio_tail: Default::default(), established_call: None, holding_call: None, taxi_last_say: None,
         hints: Default::default(), hold_since: None, vacated_since: None, copilot_call: None,
         copilot_said: Default::default(), test_queue: Default::default(),
         step_since: None, push_moved: false, push_origin: None, stopped_since: None,
@@ -3916,6 +4297,10 @@ fn run(app: &mut App, rx: &mpsc::Receiver<String>) -> Outcome {
                 app.go_around_tick();
                 app.departure_handoff_tick();
                 app.established_tick();
+                app.attitude_tick();
+                app.descent_tick();
+                app.holding_tick();
+                app.watch_atis_com2();
                 app.lineup_takeoff_tick();
                 app.copilot_radio_tick();
                 app.sequence_hints();
@@ -4142,6 +4527,16 @@ fn main() {
 mod tests {
     use super::*;
     #[test]
+    fn collationnement_forme_nous() {
+        let r = super::nous_readback("TN7, roulez point d'arrêt 26R via A", "TN7");
+        assert!(r.starts_with("Roulons point d'arrêt 26R"), "{r}");
+        assert!(r.ends_with(", TN7"), "{r}");
+        let r = super::nous_readback("Montez niveau 120, TN7", "TN7");
+        assert!(r.to_lowercase().starts_with("montons niveau 120"), "{r}");
+        assert_eq!(r.matches("TN7").count(), 1, "{r}");
+    }
+
+    #[test]
     fn interphone_tri() {
         // ordres et annonces : copilote
         for t in ["Non, pas de repoussage. Stop.", "Occupe-toi des communications radios et des lumières, s'il te plaît.",
@@ -4166,6 +4561,10 @@ mod tests {
         assert!(readback_has("tn7, roulons point d'arrêt piste 06r via t, d, r, e, cc", "roulez point d'arrêt piste 06R via T, D, R, E, CC"));
         assert!(readback_has("montons et maintenons 10000 pieds", "montez et maintenez un zéro mille pieds"));
         assert_eq!(we_form("alignez-vous piste 06R et attendez"), "alignons-nous piste 06R et attendons");
+        assert_eq!(nous_readback("TN7, roulez point d'arrêt piste 27L via A, B, TN7", "TN7"), "Roulons point d'arrêt piste 27L via A, B, TN7");
+        assert_eq!(nous_readback("Montez niveau 340, TN7.", "TN7"), "Montons niveau 340, TN7");
+        assert_eq!(nous_readback("Contactez l'Approche 119.575, TN7", "TN7"), "Contactons l'Approche 119.575, TN7");
+        assert_eq!(nous_readback("TN7, à destination de Brest, piste 27L, TN7", "TN7"), "À destination de Brest, piste 27L, TN7");
         assert_eq!(clean_readback("Autorisé atterrissage, TN7", "TN7, piste 06R, vent 040 degrés 9 nœuds, autorisé atterrissage.", "TN7"),
                    "Piste 06R, autorisé atterrissage, TN7");
         assert_eq!(clean_readback("Autorisé atterrissage piste 06R, vent 040 degrés 9 nœuds, collationnez, TN7",

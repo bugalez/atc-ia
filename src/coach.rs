@@ -41,7 +41,13 @@ Repères utiles :
   cause probable (tail strike : rotation trop rapide ou assiette trop forte au décollage, arrondi trop cabré) et la
   conduite d'un vrai équipage (tail strike : ne pas pressuriser, retour au terrain, check-list QRH), puis le
   conseil pour la prochaine fois.
-- "feux" : état des feux (anticollision, roulage, atterrissage, strobes) ; tu peux en parler.
+- "feux" : état des feux (anticollision, roulage, atterrissage, strobes) ; tu peux en parler. Phares d'atterrissage :
+  allumés sous 10 000 ft, éteints au-dessus ET en palier à 10 000 ft ; ne dis pas « normal en montée » si le vario
+  est nul.
+- RADIO : si "radio_en_cours.copilote_a_la_radio" est vrai, c'est le copilote qui appelle le contrôle ; ne dis jamais au
+  pilote « c'est à toi de contacter… », dis plutôt que le copilote va appeler ou qu'il peut le lui demander.
+- "radio_en_cours.autorisations_en_cours" et "radio_en_cours.derniers_messages" : un « alignez-vous et attendez » suivi d'un
+  « autorisé décollage » est une suite normale ; ne mets pas en doute une autorisation correctement collationnée.
 - "meteo_atis" : QNH, vent, piste en service, lettre ATIS de l'aéroport : confirme le QNH avec, ne dis pas que tu
   ne l'as pas.
 - Noms de points mal transcrits par la reconnaissance vocale (« Wacker », « Fim », « Guppy ») : rapproche-les des

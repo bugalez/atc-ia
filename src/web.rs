@@ -376,7 +376,8 @@ pub fn start(cfg_path: String, port: u16, lan: bool, token: String, tx: Sender<S
                     let v = serde_json::from_str::<Value>(&body).unwrap_or(Value::Null);
                     let down = v["down"].as_bool().unwrap_or(false);
                     let target = if v["to"] == "instructeur" { &crate::mic::PAGE_PTT_INSTR }
-                                 else if v["to"] == "copilote" { &crate::mic::PAGE_PTT_COPILOT } else { &crate::mic::PAGE_PTT };
+                                 else if v["to"] == "copilote" { &crate::mic::PAGE_PTT_COPILOT }
+                                 else if v["to"] == "cabine" { &crate::mic::PAGE_PTT_CABIN } else { &crate::mic::PAGE_PTT };
                     target.store(down, std::sync::atomic::Ordering::SeqCst);
                     json_resp(req, 200, json!({ "ok": true }));
                 }

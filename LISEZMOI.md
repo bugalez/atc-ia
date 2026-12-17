@@ -1,10 +1,10 @@
 # Contrôleur aérien IA pour X-Plane (Rust)
 
-Version **3.6.7**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
+Version **3.6.8**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
 
 **Ubuntu (Linux)** : `bash installer_ubuntu.sh` dans le dossier atc-ia, puis `./lancer_ubuntu.sh`. Les voix sont des voix d'IA Piper, installées au premier lancement (≈ 150 Mo). Détails dans le guide PDF, section 17.
 
-**La page (3.6.0)** : quatre onglets en icônes, Radio, Roulage, Instructeur et la roue crantée de la Configuration. La **Configuration** commence par l'essentiel (vol, langue du contrôle, prénoms du copilote et du chef de cabine, « Qui est avec moi dans le cockpit ») ; tout le reste est dans **Réglages avancés**, en sections repliables (« Configuration → Micro » veut dire : Réglages avancés, section Micro). Dans l'onglet **Radio**, choisis à qui tu écris (Radio, Marcel, Instructeur) : les réponses prêtes s'adaptent, et le bouton **Interphone** te fait parler au copilote seul.
+**La page (3.6.0)** : quatre onglets en icônes, Radio, Roulage, Instructeur et la roue crantée de la Configuration. La **Configuration** commence par l'essentiel (vol, langue du contrôle, prénoms du copilote et du chef de cabine, « Qui est avec moi dans le cockpit ») ; tout le reste est dans **Réglages avancés**, en sections repliables (« Configuration → Micro » veut dire : Réglages avancés, section Micro). Dans l'onglet **Radio**, choisis à qui tu écris (Radio, Marcel, Instructeur) : les réponses prêtes s'adaptent, et le bouton **Interphone** te fait parler au copilote seul. Le bouton **Cabine** (3.6.8) te fait parler directement aux PNC. Dès l'autorisation de roulage, le **GPS de roulage** prend le centre de l'onglet Radio (messages en bandeau) ; il repart une fois aligné ou au poste, et le bouton **Messages / Au centre** bascule à la main. Le panneau **Fréquences** ne montre que ce qu'on aurait en vrai (aéroport où tu es, fréquence en cours et suivante, destination à l'approche) ; coche **Toutes** pour tout voir. Si l'avion n'est pas à l'aéroport de départ du plan, un avertissement te propose d'inverser le plan ou d'importer SimBrief.
 
 Un contrôleur aérien qui suit ton avion dans X-Plane 11/12 et te répond à la radio grâce à une IA.
 
@@ -157,7 +157,7 @@ VoiceStudio fait parler le contrôle, le copilote et les pilotes du trafic avec 
 - **PNC (3.6.7)** : Hina, chef de cabine (`PNC_FR_f`), et Moana, au fond de la cabine (`PNC_FR2_f`, « cabine parée… »), sans effet radio. L'instructeur garde sa voix Piper.
 - Licence : le modèle OmniVoice et ses sons sont réservés à un usage non commercial.
 
-La voix ne bloque plus le programme. Quand **COM1 est sur l'ATIS**, le contrôleur et l'instructeur se taisent : leurs messages restent affichés en texte. Par défaut, l'ATIS est celui de X-Plane (laisse sa radio au-dessus de 0). Pour que l'IA le diffuse à la place, coche l'option dans Configuration et mets la radio de X-Plane à 0.
+La voix ne bloque plus le programme. **COM2 pour l'ATIS (3.6.8)** : dis « Copilote, mets l'ATIS sur COM2 » ; COM1 reste sur le contrôle et l'ATIS est diffusé dès que COM2 est sur sa fréquence. En croisière, loin des aéroports, tu es au **Contrôle** (fréquence fictive), puis à l'Approche près de la destination. Le copilote crie « Bank angle » au-delà de 35° d'inclinaison et « Sink rate » en descente extrême. Quand **COM1 est sur l'ATIS**, le contrôleur et l'instructeur se taisent : leurs messages restent affichés en texte. Par défaut, l'ATIS est celui de X-Plane (laisse sa radio au-dessus de 0). Pour que l'IA le diffuse à la place, coche l'option dans Configuration et mets la radio de X-Plane à 0.
 
 ### L'ordre des communications radio
 

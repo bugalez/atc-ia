@@ -50,12 +50,17 @@ impl Banner {
 
     /// Nouveau message du contrôleur. `kind` : collationner, info, correction, correct.
     pub fn atc(&mut self, station: &str, kind: &str, text: &str, reply: Option<String>, next_freq: Option<f64>) {
+        // un seul ATIS : le nouveau remplace l'ancien (Foxtrot et Golf collés l'un à l'autre le 15/12)
+        if station.eq_ignore_ascii_case("ATIS") { self.msgs.retain(|(_, st, _)| !st.eq_ignore_ascii_case("ATIS")); }
         self.msgs.push_back((kind.to_string(), station.to_string(), text.to_string()));
         while self.msgs.len() > 3 { self.msgs.pop_front(); }
         self.reply = reply;
         if let Some(f) = next_freq { self.next_freq = Some(format!("{f:.3}")); }
         self.write();
     }
+
+    #[cfg(test)]
+    pub fn stations(&self) -> Vec<String> { self.msgs.iter().map(|m| m.1.clone()).collect() }
 
     /// Fréquence affichée réglée : plus besoin de la rappeler.
     pub fn freq_done(&mut self) {
@@ -191,6 +196,10 @@ mod tests {
         assert_eq!(t.lines().filter(|l| l.starts_with("M|")).count(), 3);
         assert!(t.contains("M|collationner|Tour|Tahiti 7, alignez-vous piste 27L   test"));
         assert!(t.contains("F|118.700") && t.contains("R|Alignement 27L, Tahiti 7"));
+        // deux ATIS de suite : seul le dernier reste
+        b.atc("ATIS", "info", "Information Foxtrot", None, None);
+        b.atc("ATIS", "info", "Information Golf", None, None);
+        assert_eq!(b.stations().iter().filter(|s| *s == "ATIS").count(), 1);
         b.replied(); b.freq_done();
         let t = std::fs::read_to_string(base.join("Output/atc_ia_bandeau.txt")).unwrap();
         assert!(!t.contains("R|") && !t.contains("F|"));

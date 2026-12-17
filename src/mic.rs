@@ -16,6 +16,8 @@ pub static PAGE_PTT: AtomicBool = AtomicBool::new(false);
 pub static PAGE_PTT_INSTR: AtomicBool = AtomicBool::new(false);
 /// Bouton « Interphone (copilote) » de la page.
 pub static PAGE_PTT_COPILOT: AtomicBool = AtomicBool::new(false);
+/// Bouton « Cabine » de la page : on parle directement aux PNC (3.6.8).
+pub static PAGE_PTT_CABIN: AtomicBool = AtomicBool::new(false);
 /// À qui on parle pendant l'écoute : 0 radio, 1 instructeur (halo vert ou violet).
 pub static TARGET: AtomicU8 = AtomicU8::new(0);
 /// Coupures du son pendant l'enregistrement (PC trop chargé).
@@ -28,6 +30,8 @@ pub const MARK: char = '\u{1}';
 pub const MARK_INSTR: char = '\u{2}';
 /// Repère du texte dicté à l'interphone, pour le copilote.
 pub const MARK_COPILOT: char = '\u{3}';
+/// Repère du texte dicté avec le bouton Cabine, pour les PNC.
+pub const MARK_CABIN: char = '\u{4}';
 /// Vocabulaire attendu (indicatif, stations, balises…), mis à jour à chaque session.
 pub static PROMPT: Mutex<String> = Mutex::new(String::new());
 
@@ -336,8 +340,9 @@ pub fn start(cfg: Arc<Mutex<MicRuntime>>, tx: Sender<String>, log: fn(&str, &str
             let (pcfg, page, mark) = if ptt_pressed(&rt.ptt, &PAGE_PTT) { (rt.ptt.clone(), &PAGE_PTT, MARK) }
                 else if ptt_pressed(&rt.ptt_instr, &PAGE_PTT_INSTR) { (rt.ptt_instr.clone(), &PAGE_PTT_INSTR, MARK_INSTR) }
                 else if PAGE_PTT_COPILOT.load(Ordering::SeqCst) { (PttCfg::default(), &PAGE_PTT_COPILOT, MARK_COPILOT) }
+                else if PAGE_PTT_CABIN.load(Ordering::SeqCst) { (PttCfg::default(), &PAGE_PTT_CABIN, MARK_CABIN) }
                 else { continue };
-            TARGET.store(if mark == MARK_INSTR { 1 } else if mark == MARK_COPILOT { 2 } else { 0 }, Ordering::SeqCst);
+            TARGET.store(if mark == MARK_INSTR { 1 } else if mark == MARK_COPILOT { 2 } else if mark == MARK_CABIN { 3 } else { 0 }, Ordering::SeqCst);
             // une voix (instructeur, copilote, ATC) parle encore : on la coupe pour ne pas l'enregistrer
             if crate::web::voices().is_some_and(|v| v.busy.load(Ordering::SeqCst)) { crate::voice::stop_speaking(); }
             let local = rt.engine == "local";

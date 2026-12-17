@@ -28,6 +28,8 @@
   svg.ic { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
   nav button.gear { padding-left: 8px; padding-right: 8px; }
   .ptt.cop { border-color: #8b6cf0; }
+  .ptt.cab { border-color: #3fb6a8; }
+  .ptt.cab.on, .ptt.cab.listening { background: #173a36; border-color: #6fe0d2; color: #fff; }
   .ptt.cop.on, .ptt.cop.listening { background: #2d2346; border-color: #b39bff; color: #fff; }
   .toseg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
   .toseg button { background: transparent; color: var(--dim); border: 0; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; min-height: 32px; }
@@ -40,6 +42,12 @@
   #roulage.active { display: block; }
   #roulageHost { max-width: 980px; margin: 0 auto; }
   .taxicard.big #taxiMap { width: 100%; height: 62vh; }
+  /* 3.6.8 : GPS de roulage au centre de l'onglet Radio, messages réduits à un bandeau */
+  .taxicard.gps { margin: 10px 14px 0; }
+  .taxicard.gps #taxiMap { width: 100%; max-width: none; height: 50vh; }
+  .taxicard.gps .taxidist { font-size: 30px; }
+  .taxicard.gps .taxiinstr { font-size: 20px; }
+  #radio .col.gpsmode .log { flex: 0 0 96px; }
   .taxicard.big .taxidist { font-size: 34px; }
   .ess { display: grid; gap: 14px; }
   .esshead { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
@@ -263,6 +271,7 @@
         <div class="ptts" id="ptts" style="display:none">
           <button class="ptt" id="pttBtn" type="button">🎙 Maintenir pour parler</button>
           <button class="ptt cop" id="pttCop" type="button" title="Interphone : seul le copilote t'entend (avion éteint aussi)">🎧 Interphone</button>
+          <button class="ptt cab" id="pttCab" type="button" title="Cabine : tu parles directement aux PNC (Hina, Moana)">🛎 Cabine</button>
           <button class="ptt instr" id="pttInstr" type="button" title="Seul l'instructeur t'entend">🎓 Instructeur</button>
         </div>
       </div>
@@ -289,7 +298,8 @@
         <p class="note">« Copilote, before takeoff checklist » : il fait son flow, puis lit. Réponds à la voix (« ON », « checked »…). En vert : déjà confirmé par X-Plane.</p>
       </div>
       <div class="card taxicard" id="taxiCard"><h3 style="display:flex;align-items:center;justify-content:space-between">Guidage au sol
-        <span class="row"><button type="button" class="btn small" id="taxiBig" title="Plan en grand (onglet Roulage)">Agrandir</button>
+        <span class="row"><button type="button" class="btn small" id="gpsToggle" title="Plan au centre de l'onglet Radio, ou retour aux messages">Au centre</button>
+        <button type="button" class="btn small" id="taxiBig" title="Plan en grand (onglet Roulage)">Agrandir</button>
         <button type="button" class="btn small" id="xpMapBtn" title="Afficher ou masquer le plan de roulage dans X-Plane">Plan dans X-Plane</button></span></h3>
         <div id="vdgs" class="vdgs" hidden>
           <div class="vdgs-name" id="vdgsName"></div>
@@ -316,7 +326,7 @@
         <div id="taxiVia" class="note" style="margin:2px 0 0"></div>
         <div id="taxiWarn" class="taxiwarn"></div>
       </div>
-      <div class="card"><h3>Fréquences</h3><div class="freqs" id="freqs"></div>
+      <div class="card"><h3>Fréquences <label class="note" style="float:right;font-weight:normal" title="Montrer aussi les fréquences qu'on n'aurait pas en vrai à cet endroit"><input type="checkbox" id="freqAll"> Toutes</label></h3><div id="planWarn" class="taxiwarn" hidden></div><div class="freqs" id="freqs"></div>
         <div class="row" style="margin-top:8px">
           <input id="freqInput" placeholder="121.800" inputmode="decimal">
           <button class="btn" id="freqSet">Régler COM1</button>
@@ -662,8 +672,8 @@ function showTab(name) {
   if (name === "config") { (cfgLoaded ? Promise.resolve() : loadConfig()).then(() => { loadVoices(); loadMic(); }); loadFms(); }
   // onglet Roulage : la carte de guidage y passe en grand, et revient dans l'onglet Radio ensuite
   const tc = $("taxiCard");
-  if (name === "roulage") { $("roulageHost").append(tc); tc.classList.add("big"); }
-  else if (tc.classList.contains("big")) { tc.classList.remove("big"); taxiHome.parent.insertBefore(tc, taxiHome.next); }
+  if (name === "roulage") { $("roulageHost").append(tc); tc.classList.remove("gps"); tc.classList.add("big"); }
+  else if (tc.classList.contains("big")) { tc.classList.remove("big"); taxiHome.parent.insertBefore(tc, taxiHome.next); placeGps(); }
   // en revenant sur un onglet, on affiche toujours les derniers messages
   for (const id of ["radioLog", "instrLog"]) toBottom($(id));
 }
@@ -736,17 +746,17 @@ $("debriefBtn").onclick = () => send("/debrief");
 // ---------- alternat (bouton de la page)
 const ptt = $("pttBtn");
 let pttDown = false;
-const pttState = { radio: false, instructeur: false, copilote: false };
+const pttState = { radio: false, instructeur: false, copilote: false, cabine: false };
 const pttSet = (to, down) => {
-  if (pttState[to] === down) return; pttState[to] = down; pttDown = pttState.radio || pttState.instructeur || pttState.copilote;
+  if (pttState[to] === down) return; pttState[to] = down; pttDown = pttState.radio || pttState.instructeur || pttState.copilote || pttState.cabine;
   fetch("/api/ptt", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ down, to }) });
 };
-for (const [id, to] of [["pttBtn", "radio"], ["pttCop", "copilote"], ["pttInstr", "instructeur"], ["pttInstr2", "instructeur"]]) {
+for (const [id, to] of [["pttBtn", "radio"], ["pttCop", "copilote"], ["pttCab", "cabine"], ["pttInstr", "instructeur"], ["pttInstr2", "instructeur"]]) {
   const b = $(id);
   b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add("on"); pttSet(to, true); });
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, () => { b.classList.remove("on"); pttSet(to, false); });
 }
-window.addEventListener("blur", () => { pttSet("radio", false); pttSet("instructeur", false); pttSet("copilote", false); });
+window.addEventListener("blur", () => { pttSet("radio", false); pttSet("instructeur", false); pttSet("copilote", false); pttSet("cabine", false); });
 $("replayBtn").onclick = () => fetch("/api/replay", { method: "POST" });
 $("newFlightBtn").onclick = () => {
   if (window.confirm("Nouveau vol ? La conversation de la page et du bandeau sera effacée, les autorisations, check-lists, consignes et l'instructeur remis à zéro (le journal.txt garde tout).")) sendCmd("/nouveau-vol");
@@ -859,13 +869,16 @@ function render(s) {
 
   // fréquences
   const fr = $("freqs"); fr.replaceChildren();
-  for (const f of status.freqs || []) {
+  const pw = $("planWarn"); pw.hidden = !status.plan_warning; pw.textContent = status.plan_warning ? "⚠ " + status.plan_warning : "";
+  const showAll = $("freqAll").checked;
+  for (const f of (status.freqs || []).filter(f => showAll || f.real !== false)) {
     const b = el("button", "freq" + (status.com1 && Math.abs(status.com1 - f.mhz) < 0.004 ? " cur" : ""));
     b.append(el("small", null, `${f.icao} ${f.label}`), el("span", null, fmtFreq(f.mhz)));
     b.onclick = () => send("/freq " + f.mhz);
     fr.append(b);
   }
   if (!(status.freqs || []).length) fr.append(el("p", "note", "Aucune fréquence connue pour ces aéroports."));
+  else if (!fr.children.length) fr.append(el("p", "note", "Pas d'autre fréquence pour l'instant : le contrôleur te donnera la suivante."));
 
   // incidents non traités
   const inc = status.incidents || [];
@@ -937,10 +950,29 @@ function renderCpTests(t) {
 }
 
 // ---------- guidage au sol : flèche relative au nez de l'avion
+// GPS : dès l'autorisation de roulage, le plan prend le centre de l'onglet Radio (messages en bandeau) ;
+// retour automatique aux messages une fois aligné ou au poste (plus de guidage). « Messages » le masque à la main
+// jusqu'au prochain roulage.
+let gpsActive = false, gpsManualOff = false;
+function placeGps() {
+  const tc = $("taxiCard"), col = $("radioLog").parentNode;
+  if (tc.classList.contains("big")) return; // onglet Roulage
+  const on = gpsActive && !gpsManualOff;
+  col.classList.toggle("gpsmode", on);
+  if (on && tc.parentNode !== col) { col.insertBefore(tc, $("radioLog")); tc.classList.add("gps"); toBottom($("radioLog")); }
+  if (!on && tc.parentNode === col) { tc.classList.remove("gps"); taxiHome.parent.insertBefore(tc, taxiHome.next); }
+  $("gpsToggle").textContent = on ? "Messages" : "Au centre";
+}
+$("freqAll").onchange = () => render(status);
+$("gpsToggle").onclick = () => { gpsManualOff = gpsActive && !gpsManualOff ? true : false; if (!gpsActive) { gpsActive = true; } placeGps(); };
 function renderTaxi(t) {
   const card = $("taxiCard");
   card.classList.toggle("show", !!t);
   $("roulageEmpty").hidden = !!t;
+  const was = gpsActive;
+  gpsActive = !!t;
+  if (!t) gpsManualOff = false;
+  if (was !== gpsActive) placeGps();
   if (!t) { taxiLast = null; return; }
   if (t.repoussage) {
     $("taxiInstr").textContent = "Repoussage en cours : le guidage reprend une fois l'avion arrêté.";
@@ -1111,7 +1143,9 @@ async function poll() {
     bc.classList.toggle("hide", !(d.mic || d.thinking || d.speaking || d.installing));
     $("ptts").style.display = micOn ? "" : "none";
     $("pttInstr2").style.display = micOn ? "" : "none";
-    const toInstr = d.mic_to === 1, toCop = d.mic_to === 2, toRadio = d.mic_to === 0;
+    const toInstr = d.mic_to === 1, toCop = d.mic_to === 2, toCab = d.mic_to === 3, toRadio = d.mic_to === 0;
+    $("pttCab").textContent = d.mic === 1 && toCab ? "🛎 La cabine t'écoute…" : d.mic === 2 && toCab ? "✍ Transcription…" : "🛎 Cabine";
+    $("pttCab").classList.toggle("listening", d.mic === 1 && toCab);
     ptt.classList.toggle("wait", d.mic === 2 && toRadio);
     ptt.textContent = d.mic === 1 && toRadio ? "🔴 J'écoute… (relâche pour émettre)" : d.mic === 2 && toRadio ? "✍ Transcription…" : "🎙 Maintenir pour parler";
     $("pttCop").textContent = d.mic === 1 && toCop ? "🎧 " + copName + " t'écoute…" : d.mic === 2 && toCop ? "✍ Transcription…" : "🎧 Interphone (" + copName + ")";
@@ -1119,7 +1153,7 @@ async function poll() {
     $("pttInstr").textContent = d.mic === 1 && toInstr ? "🎓 Je t'écoute…" : "🎓 Instructeur";
     // halo autour d'Émettre pendant l'écoute (vert : radio, violet : instructeur), plus fort quand la voix est forte
     const lvl = d.mic === 1 ? Math.min(1, (d.level || 0) / 100) : 0;
-    const lit = toInstr ? [$("instrSend"), $("pttInstr"), $("pttInstr2")] : toCop ? [] : [$("radioSend"), ptt];
+    const lit = toInstr ? [$("instrSend"), $("pttInstr"), $("pttInstr2")] : (toCop || toCab) ? [] : [$("radioSend"), ptt];
     for (const b of [$("radioSend"), ptt, $("instrSend"), $("pttInstr"), $("pttInstr2")]) {
       const on = d.mic === 1 && lit.includes(b);
       b.classList.toggle("listening", on); b.classList.toggle("to-instr", on && toInstr); b.style.setProperty("--lvl", lvl.toFixed(2));

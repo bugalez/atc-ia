@@ -57,7 +57,9 @@ function atcia_read()
     for l in string.gmatch(content, "[^\n]+") do
         local kind, station, text = string.match(l, "^M|([^|]*)|([^|]*)|(.*)$")
         if kind then
-            table.insert(lines, { color = COLORS[kind] or COLORS.info, text = string.upper(station) .. " : " .. text })
+            -- l'ATIS est séparé des autres messages par une ligne vide, avant et après
+            local atis = string.upper(station) == "ATIS"
+            table.insert(lines, { color = COLORS[kind] or COLORS.info, text = string.upper(station) .. " : " .. text, gap = atis })
         end
         local freq = string.match(l, "^F|(.*)$")
         if freq then table.insert(lines, { color = FREQ_COLOR, text = "Frequence suivante : " .. freq }) end
@@ -82,10 +84,12 @@ function atcia_build(wnd, x, y)
         imgui.TextUnformatted("En attente des messages d'ATC IA...")
         return
     end
-    for _, item in ipairs(atcia_lines) do
+    for k, item in ipairs(atcia_lines) do
+        if item.gap and k > 1 then imgui.TextUnformatted(" ") end
         imgui.PushStyleColor(imgui.constant.Col.Text, item.color)
         for _, l in ipairs(wrap(item.text, 78)) do imgui.TextUnformatted(l) end
         imgui.PopStyleColor()
+        if item.gap and k < #atcia_lines then imgui.TextUnformatted(" ") end
     end
 end
 

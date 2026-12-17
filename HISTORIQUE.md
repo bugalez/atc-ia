@@ -3,6 +3,41 @@
 La version s'affiche au démarrage dans la console (`[ATC IA] version …`) et en haut à gauche de la page de contrôle.
 Le numéro suit la règle : **majeure.mineure.correctif** (ex. 2.0.0).
 
+## 3.6.8 — 16 décembre 2026
+Corrections après les vols KLAX → KLAX du 10 décembre et LFPG → LFRB du 11 décembre (faits en 3.6.7), et demandes du 15 et du 16 décembre.
+
+- **Page**
+  - **GPS de roulage au centre de l'onglet Radio** dès l'autorisation de roulage : plan en grand, prochaine consigne en gros, messages radio réduits à un bandeau. Retour aux messages une fois aligné ou au poste. Bouton **Messages / Au centre** pour basculer à la main.
+  - **Bouton « Cabine »** à côté d'Interphone : tu parles directement à Hina et Moana ; Hina répond selon le moment du vol.
+  - **Fréquences réalistes** : au sol, seulement l'aéroport où est vraiment l'avion ; en vol, la fréquence en cours et celle que le contrôle vient de donner ; la destination à l'approche ou à moins de 50 NM. Case **Toutes** pour tout voir.
+  - **Avertissement** quand l'avion n'est pas à l'aéroport de départ du plan (ex. à LFRB avec un plan LFPG → LFRB) : inverse le plan ou importe-le depuis SimBrief.
+- **COM2 pour l'ATIS** : « mets l'ATIS sur COM2 » règle COM2, COM1 reste sur le contrôle ; l'ATIS est diffusé quand COM2 est sur sa fréquence. Le copilote n'invente plus jamais l'ATIS (11/12 19:43:40 « ATIS Papa, piste 06R » sans changer de fréquence).
+- **Fenêtre ATC IA dans X-Plane** : un seul ATIS affiché, le nouveau remplace l'ancien, avec une ligne vide autour (15/12 : Foxtrot et Golf collés).
+- **Radio du copilote**
+  - « J'appelle » suivi d'un vrai appel, même sans la tâche radio (11/12 20:39:03, 20:58:26, 21:15:23).
+  - Fin de la boucle de collationnement avec la Tour (10/12 19:53:59–19:56:05) : un message identique n'est plus relu, et les réponses de check-list ne remettent plus le compteur à zéro.
+  - Collationnement au « nous », indicatif une seule fois à la fin : « Roulons point d'arrêt 26R via A, TN7 » (11/12 20:01:20, 20:28:16, 20:41:49).
+  - Premier appel sur la nouvelle fréquence seulement après l'avoir réglée (10/12 19:58:23).
+  - Après un « négatif », la même proposition n'est refaite qu'au bout de 5 minutes (10/12 19:25–19:28). Un ordre clair (« tu peux demander… ») lève l'attente radio sans « vas-y » (10/12 19:33:12).
+  - Fréquences du départ gardées après un rechargement de la configuration en montée (11/12 20:41:34 : Brest au lieu du Départ de Paris).
+  - « Au point d'arrêt » seulement une fois arrivé ; sinon il appelle la Tour en y arrivant (11/12 20:34:14). « On est parti » compris (11/12 20:29:19).
+  - « Cabine, … » (même « Camine ») transmis à Hina (11/12 20:27:51).
+  - Il connaît l'état au sol (vitesse, point d'arrêt, piste, autorisations reçues) : plus de « en attente du repoussage » après l'autorisation (10/12 19:47:50).
+- **Contrôle**
+  - Clairance avec une SID tirée des procédures de l'aéroport (11/12 20:01:00 « direct LGL ») ; un « négatif pour la SID » est respecté.
+  - En croisière : transfert au **Contrôle** (fréquence fictive) loin des aéroports, puis à l'Approche près de la destination (11/12 20:58:04).
+  - Descente par paliers quand l'avion est au-dessus du plan (11/12 : niveau 170 pendant 16 minutes, +8889 ft à 18 NM).
+  - Petit écart d'altitude : « vérifiez votre altitude », pas « remontez » (11/12 21:15:30).
+  - Tour : pas de « autorisé décollage » juste après « alignez-vous et attendez » sans être aligné (10/12 19:53:23–19:53:41).
+- **Alertes d'attitude** : « Bank angle » au-delà de 35°, « Sink rate » en descente extrême, par le copilote et l'instructeur (11/12 21:19:41–21:20:27).
+- **Phares d'atterrissage** : éteints aussi en palier à 10 000 ft (10/12 20:01:39) ; les trois phares du 787 commandés ; le copilote ne rallume plus ce que le commandant a éteint (10/12 20:03:51).
+- **Check-lists** : longue réponse qui commence par le nom du point (PFD, MCP) acceptée (10/12 19:35:46) ; « au point d'arrêt » reproposée au point d'arrêt (10/12 19:48:46) ; « 8264 » compris « V2 164 » (10/12 19:38:17).
+- **Roulage** : pas d'annonce avant le démarrage des moteurs (10/12 19:42:12).
+- **Instructeur** : tient compte de la tâche radio confiée au copilote (11/12 20:58:58) ; plus de « normal en montée » en palier à 10 000 ft (10/12 20:02:56).
+- **Pas changé** : l'anticollision au parking (point 18), en attente de l'accord du commandant. VoiceStudio (délai juste après le préchauffage) reste à surveiller.
+- **Tests** : 67 tests, dont le collationnement au « nous » et l'ATIS unique du bandeau.
+- Fichiers : `src/main.rs`, `src/copilot.rs`, `src/checklist.rs`, `src/coach.rs`, `src/brain.rs`, `src/banner.rs`, `src/xplane.rs`, `src/mic.rs`, `src/web.rs`, `ui/index.html`, `xplane/atc_ia_bandeau.lua`, `Cargo.toml`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
 ## 3.6.7 — 6 décembre 2026
 Voix des PNC, et corrections après le vol KLAX → KLAX du 6 décembre (16:50 à 17:54, fait encore en 3.6.5).
 

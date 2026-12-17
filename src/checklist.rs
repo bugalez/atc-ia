@@ -313,7 +313,10 @@ impl Checklists {
             .any(|w| item_words.iter().any(|i| stem(i) == stem(w)));
         if ["négatif", "negatif", "non"].contains(&first) && words.len() > 2 && !shares { return false; }
         // un nombre ne suffit que si l'élément attend une valeur (« ___ KILOS », « V1 ___ »)
-        let wants_value = it.get(1).is_some_and(|x| x.contains("___"));
+        // (MCP, altimètres, trim… : réponse chiffrée même si la liste dit seulement SET, 10/12 19:38:17)
+        let name = it.first().map(|x| x.to_lowercase()).unwrap_or_default();
+        let wants_value = it.get(1).is_some_and(|x| x.contains("___"))
+            || ["mcp", "altimeter", "trim", "landing data", "fuel", "pfd", "speeds"].iter().any(|k| name.contains(k));
         words.len() <= 5 || shares || (wants_value && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit())))
     }
 

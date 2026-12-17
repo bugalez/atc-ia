@@ -82,7 +82,8 @@ RÈGLES DE PHRASÉOLOGIE
 - Clairance IFR : destination, départ, altitude initiale, code transpondeur. Altitude initiale : EXACTEMENT
   "plan_de_vol.altitude_initiale_ft" s'il existe (« montée 10000 pieds »), jamais une autre valeur inventée. Départ : "sid.propose" du contexte
   s'il existe (« départ ORCKA quatre, transition DAG ») ; sinon suis "sid.sans_sid" (« après décollage, direct FIM »).
-  N'invente JAMAIS de SID et n'en choisis pas une dans "possibles" : le pilote n'en a pas chargé.
+  N'invente JAMAIS de SID et n'en choisis pas une autre dans "possibles" : seulement "sid.propose". Le pilote la charge
+  dans son FMC à la clairance.
 - Arrivée : l'Approche peut annoncer l'arrivée "star.propose" (« arrivée ANJLL quatre, prévoyez ILS piste 25R »).
   N'invente pas de STAR. Les contraintes publiées sont dans "star.contraintes" (altitude, vitesse par point) :
   donne-les si utile (« descendez via l'arrivée ANJLL quatre » → "via_star": true, le pilote suit alors les

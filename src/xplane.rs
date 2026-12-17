@@ -76,6 +76,11 @@ pub const DATAREFS: &[(&str, &str)] = &[
     ("nav1_id2", "sim/cockpit2/radios/indicators/nav1_nav_id[2]"),
     ("nav1_id3", "sim/cockpit2/radios/indicators/nav1_nav_id[3]"),
     ("nav1_id4", "sim/cockpit2/radios/indicators/nav1_nav_id[4]"),
+    // --- 3.6.8 : COM2 (ATIS écouté sans quitter le contrôle) et les trois phares d'atterrissage du 787
+    ("com2_khz", "sim/cockpit2/radios/actuators/com2_frequency_hz_833"),
+    ("lt_land0", "sim/cockpit2/switches/landing_lights_switch[0]"),
+    ("lt_land1", "sim/cockpit2/switches/landing_lights_switch[1]"),
+    ("lt_land2", "sim/cockpit2/switches/landing_lights_switch[2]"),
 ];
 
 /// Indicatif de la station captée par NAV1 (« IGPE »), si X-Plane le transmet.

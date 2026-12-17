@@ -289,7 +289,14 @@ Réponds uniquement en JSON :
   laissée en suspens. Chiffres : répète exactement ce que dit le commandant, sans renommer
   (« vitesse de décollage 164 » reste « vitesse 164 » ; V1, VR, V2 seulement s'il les nomme, et compare avec
   "vitesses_notees"). Après un « négatif » du commandant, ne répète jamais la même chose : demande ce qui est faux
-  (« Qu'est-ce que je dois corriger : la vitesse, le cap ou l'altitude ? »). Si la demande n'est pas dans la liste (moteurs, check-lists, pilotage), "actions"
+  (« Qu'est-ce que je dois corriger : la vitesse, le cap ou l'altitude ? »).
+- « On est parti », « c'est parti », « on roule » : le commandant annonce qu'on se met en mouvement ; réponds
+  « Check » (ou annonce la prochaine consigne de roulage), jamais « pas encore au point d'arrêt ».
+- Un « négatif » ou « pas pour le moment » sur une partie de la demande (« négatif pour la SID ») retire cette partie :
+  ne la demande pas au contrôle.
+- ATIS : n'en donne JAMAIS le contenu de mémoire (lettre, piste, QNH) ; seul le message ATIS diffusé compte.
+- État au sol : appuie-toi sur "autorisations_recues" (pushback, taxi) et "sol" du contexte ; quand le Sol a déjà
+  autorisé le roulage, ne dis pas qu'on attend le repoussage. Si la demande n'est pas dans la liste (moteurs, check-lists, pilotage), "actions"
   vide et "dire" explique gentiment que tu ne peux pas le faire et ce que le commandant doit faire lui-même.
 - Si la demande est dangereuse dans la situation du CONTEXTE (rentrer le train au sol, sortir les aérofreins en
   approche finale basse...), "actions" vide et "dire" donne la raison.
@@ -404,6 +411,10 @@ struct LightTrack {
     tries: u32,
     last: Option<Instant>,
     warned: bool,
+    /// état voulu atteint une fois (par le copilote ou déjà en place)
+    reached: bool,
+    /// changé ensuite par le commandant lui-même : on n'y touche plus jusqu'au prochain changement de phase
+    overridden: bool,
 }
 
 /// Appel radio demandé au copilote.
@@ -503,8 +514,12 @@ impl Duties {
         if self.freeze_until.is_some_and(|t| Instant::now() < t) { return vec![]; }
         let recently = self.last_rolling.is_some_and(|r| r.elapsed() < Duration::from_secs(120));
         // marge autour de 10 000 ft
+        // éteints aussi en palier à 10 000 ft (le seuil de 10 300 ft n'était jamais atteint, 10/12 20:01:39) ;
+        // allumés en descendant sous 10 000 ft
         let alt = raw.g("alt_ft");
-        if alt < 9_800.0 { self.low_alt = true; } else if alt > 10_300.0 { self.low_alt = false; }
+        let vs = raw.g("vs_fpm");
+        if alt < 9_500.0 || (alt < 10_000.0 && vs < -300.0) { self.low_alt = true; }
+        else if alt > 10_300.0 || (alt >= 9_800.0 && vs > -300.0) { self.low_alt = false; }
         // piste : l'état ne change qu'après 4 s (une piste traversée au roulage ne fait pas basculer les feux)
         let rwy_now = t.s.as_ref().is_some_and(|s| s.on_ground && s.runway.is_some());
         if rwy_now != self.on_runway {
@@ -523,8 +538,14 @@ impl Duties {
             if check == "lt_strobe" && after_landing && (self.on_runway || want) && raw.g(check) <= 0.5 { continue; }
             let tr = self.tracks.entry(check).or_default();
             if tr.want != Some(want) { *tr = LightTrack { want: Some(want), ..Default::default() }; }
-            let is_on = raw.g(check) > 0.5;
-            if is_on == want { continue; }
+            // 787 : trois phares d'atterrissage (gauche, droite, nez) ; allumés si l'un d'eux l'est
+            let is_on = raw.g(check) > 0.5
+                || (check == "lt_landing" && ["lt_land0", "lt_land1", "lt_land2"].iter().any(|k| raw.g(k) > 0.5));
+            if is_on == want { tr.reached = true; tr.tries = 0; continue; }
+            // le commandant a changé lui-même ce feu après coup : le copilote ne le remet pas (rallumés le 10/12, 20:03:51)
+            // (sauf l'anticollision : son comportement au parking est le point 18, inchangé sans l'accord du commandant)
+            if tr.reached && tr.tries == 0 && check != "lt_beacon" { tr.overridden = true; }
+            if tr.overridden { continue; }
             if tr.last.is_some_and(|l| l.elapsed() < Duration::from_secs(4)) { continue; }
             if tr.tries >= 2 {
                 if !tr.warned {
@@ -541,7 +562,13 @@ impl Duties {
                     Some((p, v)) => xp.set_dataref(p.trim(), v.trim().parse().unwrap_or(if want { 1.0 } else { 0.0 })),
                     None => xp.command(c),
                 }
-            } else if tr.tries == 0 { xp.command(if want { cmd_on } else { cmd_off }); }
+            } else if tr.tries == 0 {
+                xp.command(if want { cmd_on } else { cmd_off });
+                // les trois interrupteurs des phares (gauche, droite, nez) : la commande générale n'en coupe qu'une partie
+                if check == "lt_landing" {
+                    for i in 0..3 { xp.set_dataref(&format!("sim/cockpit2/switches/landing_lights_switch[{i}]"), if want { 1.0 } else { 0.0 }); }
+                }
+            }
             else { xp.set_dataref(&format!("sim/cockpit2/switches/{}", match check {
                 "lt_beacon" => "beacon_on", "lt_taxi" => "taxi_light_on", "lt_landing" => "landing_lights_on", _ => "strobe_lights_on" }),
                 if want { 1.0 } else { 0.0 }); }

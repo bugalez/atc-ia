@@ -102,6 +102,8 @@ pub fn verify(check: &str, raw: &Raw, squawk: Option<&str>) -> Option<(bool, Str
 pub struct Fill {
     pub hdg: Option<f64>,
     pub baro_inhg: Option<f64>,
+    /// calage en hectopascals (France) plutôt qu'en pouces (« ALTIMETER 29.91 » à Brest, 19/12 20:47:11)
+    pub hpa: bool,
     pub fuel_kg: Option<f64>,
     pub mcp_alt: Option<f64>,
     pub autobrake: Option<String>,
@@ -118,7 +120,9 @@ pub fn fill_blanks(resp: &str, f: &Fill) -> String {
         if !p.contains("___") { return p.to_string(); }
         let up = p.to_uppercase();
         let v: Option<String> = if up.starts_with("HEADING") { f.hdg.map(|h| format!("{:03.0}", h.rem_euclid(360.0))) }
-            else if up.starts_with("ALTIMETER") { f.baro_inhg.filter(|b| *b > 25.0).map(|b| format!("{b:.2}")) }
+            else if up.starts_with("ALTIMETER") {
+                f.baro_inhg.filter(|b| *b > 25.0).map(|b| if f.hpa { format!("{:.0}", b * 33.8639) } else { format!("{b:.2}") })
+            }
             else if up.starts_with("V1") { f.v1.map(|v| format!("{v:.0}")) }
             else if up.starts_with("VR") { f.vr.map(|v| format!("{v:.0}")) }
             else if up.starts_with("V2") { f.v2.map(|v| format!("{v:.0}")) }
@@ -446,12 +450,19 @@ impl Checklists {
     }
 
     /// Coche à la main l'élément lu (bouton de la page).
-    pub fn tick_item(&mut self) {
+    /// Élément coché au bouton « ✓ Coché » de la page : renvoie son nom, pour le journal (des listes qui
+    /// avançaient sans aucune réponse écrite, 19/12 22:09–22:13).
+    pub fn tick_item(&mut self) -> Option<String> {
+        let mut name = None;
         if let Some(run) = self.run.as_mut() {
-            if run.idx < run.states.len() { run.states[run.idx] = ItemState::Answered; run.idx += 1; }
+            if run.idx < run.states.len() {
+                name = Some(run.list.item(run.idx).0.to_string());
+                run.states[run.idx] = ItemState::Answered; run.idx += 1;
+            }
             run.asked = None;
             run.not_before = Instant::now();
         }
+        name
     }
 
     pub fn stop(&mut self) { self.run = None; }
@@ -482,7 +493,9 @@ impl Checklists {
                     && (at_holding || cleared_takeoff || t.clr.lineup || (gs_kt > 3.0 && self.done.iter().any(|d| d == "before_start")
                         && !self.at_holding.iter().any(|x| x == "before_takeoff"))),
                 "after_takeoff" => !on_ground && agl_ft > 3000.0 && self.takeoff_at.is_some_and(|a| a.elapsed() > Duration::from_secs(90)) && raw.g("flaps") < 0.03,
+                // seulement en vraie descente vers la destination (proposée à 10 000 ft en début de vol, 19/12 21:34:19)
                 "descent" => t.been_airborne && !on_ground && t.phase != crate::tracker::Phase::Departure
+                    && t.s.as_ref().is_some_and(|s| s.dist_dest_nm.is_none_or(|d| d < 150.0))
                     && self.descent_since.is_some_and(|d| d.elapsed() > Duration::from_secs(20)),
                 // APPROACH après la DESCENT (proposée depuis au moins une minute, ou faite)
                 "approach" => arrival && !on_ground && (t.clr.approach || (raw.alt_ft < 10000.0 && vs < -300.0))
@@ -719,8 +732,10 @@ mod tests {
     #[test]
     fn blancs_remplis() {
         let f = Fill { hdg: Some(62.6), baro_inhg: Some(30.12), fuel_kg: Some(19_734.0), v1: Some(132.0), vr: Some(149.0),
-                       v2: Some(159.0), mcp_alt: Some(10000.0), autobrake: Some("3".into()) };
+                       v2: Some(159.0), mcp_alt: Some(10000.0), autobrake: Some("3".into()), hpa: false };
         assert_eq!(fill_blanks("HEADING ___, ALTIMETER ___", &f), "HEADING 063, ALTIMETER 30.12");
+        let fr = Fill { hpa: true, baro_inhg: Some(28.88), ..f.clone() };
+        assert_eq!(fill_blanks("ALTIMETER ___", &fr), "ALTIMETER 978");
         assert_eq!(fill_blanks("V1 ___, VR ___, V2 ___", &f), "V1 132, VR 149, V2 159");
         assert_eq!(fill_blanks("___ KILOS, ON BOARD", &f), "19700 KILOS, ON BOARD");
         assert_eq!(fill_blanks("___ UNITS, ZERO, ZERO", &f), "___ UNITS, ZERO, ZERO");

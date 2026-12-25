@@ -47,7 +47,7 @@ struct Carry {
     flight_saved: bool,
     last_atc: Option<(String, String)>,
     last_atc_kind: Option<String>,
-    atis_letter: Option<(String, u8)>,
+    atis_letter: HashMap<String, (String, u8)>,
     coach_paused: bool,
     squawk: String,
     duties: Vec<String>,
@@ -231,6 +231,49 @@ fn maintain_to_descend(say: &str, alt_ft: f64) -> String {
             format!("{v} {} pieds", &c[1])
         } else { c[0].to_string() }
     }).into_owned()
+}
+
+/// « cent trente six » → « 136 », « cent quatre-vingt-dix » → « 190 » (vitesses dites en lettres).
+fn hundreds_in_words(t: &str) -> String {
+    let unit = |w: &str| -> Option<u32> { Some(match w {
+        "un" | "une" => 1, "deux" => 2, "trois" => 3, "quatre" => 4, "cinq" => 5, "six" => 6, "sept" => 7, "huit" => 8, "neuf" => 9,
+        _ => return None }) };
+    let toks: Vec<String> = t.replace('-', " ").split_whitespace().map(String::from).collect();
+    let low: Vec<String> = toks.iter().map(|w| w.to_lowercase().trim_matches(|c: char| !c.is_alphabetic()).to_string()).collect();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i < toks.len() {
+        if low[i] != "cent" { out.push(toks[i].clone()); i += 1; continue; }
+        let mut n = 100;
+        let mut j = i + 1;
+        let w = |k: usize| low.get(k).map(String::as_str).unwrap_or("");
+        let tens = match w(j) {
+            "dix" => Some(10), "onze" => Some(11), "douze" => Some(12), "treize" => Some(13), "quatorze" => Some(14),
+            "quinze" => Some(15), "seize" => Some(16), "vingt" => Some(20), "trente" => Some(30), "quarante" => Some(40),
+            "cinquante" => Some(50), "soixante" => Some(60),
+            "quatre" if w(j + 1) == "vingt" => { j += 1; Some(80) }
+            _ => None,
+        };
+        if let Some(mut tn) = tens {
+            j += 1;
+            if w(j) == "et" { j += 1; }
+            if (tn == 60 || tn == 80) && w(j) == "dix" { tn += 10; j += 1; }
+            n += tn;
+            if let Some(u) = unit(w(j)) { n += u; j += 1; }
+        } else if let Some(u) = unit(w(j)) { n += u; j += 1; }
+        out.push(n.to_string());
+        i = j;
+    }
+    out.join(" ")
+}
+
+/// Niveaux et altitudes bien dits : « niveau 23000 pieds » → « niveau 230 », « niveau 5000 pieds » → « 5000 pieds ».
+fn fix_level_words(t: &str) -> String {
+    let re = regex::Regex::new(r"(?i)\bniveau\s+(\d[\d\s]{2,6}?)\s*(?:pieds|ft)\b").unwrap();
+    re.replace_all(t, |c: &regex::Captures| {
+        let n: i64 = c[1].chars().filter(|x| x.is_ascii_digit()).collect::<String>().parse().unwrap_or(0);
+        if n >= 10000 { format!("niveau {:03}", n / 100) } else { format!("{n} pieds") }
+    }).to_string()
 }
 
 /// Collationnement à la première personne et indicatif une seule fois, à la fin :
@@ -459,7 +502,9 @@ struct App {
     /// flèche de guidage au sol (onglet Radio)
     taxi_guidance: bool,
     /// lettre ATIS en cours : (METAR qui l'a produite, rang de la lettre)
-    atis_letter: Option<(String, u8)>,
+    atis_letter: HashMap<String, (String, u8)>,
+    /// aéroports dont l'ATIS a été diffusé pendant ce vol (le copilote n'annonce la lettre qu'après l'avoir écouté)
+    atis_heard: std::collections::HashSet<String>,
     /// SID et STAR (fichiers CIFP d'X-Plane)
     procs_origin: Option<procedures::Procedures>,
     procs_dest: Option<procedures::Procedures>,
@@ -471,7 +516,7 @@ struct App {
     /// tâches confiées au copilote, messages radio qu'il doit transmettre, échanges automatiques d'affilée
     duties: copilot::Duties,
     radio_queue: std::collections::VecDeque<(Instant, RadioStep)>,
-    auto_exchanges: u32,
+    auto_exchanges: std::collections::VecDeque<Instant>,
     /// la dernière émission vers le contrôle vient du copilote : il gère la réponse (collationnement, transfert)
     copilot_on_air: bool,
     /// aligné sur la piste depuis (autorisation de décollage donnée par la Tour une fois aligné)
@@ -480,6 +525,8 @@ struct App {
     descent_hint_at: Option<Instant>,
     /// dernière alerte d'attitude (Bank angle, taux de descente)
     attitude_alert_at: Option<Instant>,
+    /// niveau d'alerte relief déjà annoncé (TerrainRadar : 1 = 60 s, 2 = 30 s)
+    terrain_level: i64,
     /// dernière fréquence COM2 vue (kHz), pour l'ATIS sur COM2
     last_com2: i64,
     /// dernier message du contrôle collationné par le copilote (pour ne pas le recollationner en boucle)
@@ -681,6 +728,10 @@ impl App {
                              "degagement": self.fp.alternate },
             "avion": self.tracker.summary(),
             "plancher_securite": floor,
+            // relief sondé dans X-Plane (et TerrainRadar s'il est là) : altitude minimale pour le guidage radar
+            "relief": self.relief_info(),
+            // guidage radar vers l'interception (« demande vecteurs pour l'ILS », « je suis perdu »)
+            "guidage_radar": self.vectors_info(),
             "carte_stricte": self.strict_charts,
             "position_reelle": self.position_word(),
             // déjà en contact avec cette position : pas de nouveau « radar contact »
@@ -774,12 +825,14 @@ impl App {
     fn atis_info(&mut self, a: &Airport) -> Value {
         if !self.atis_ia { return json!({ "lettre": null }); }
         let metar = self.metars.get(&a.icao).unwrap_or_default();
-        let idx = match &self.atis_letter {
+        // une lettre par aéroport : une seule lettre partagée changeait à chaque passage d'un aéroport
+        // à l'autre (November, Oscar, Quebec en une minute à Brest, 19/12 20:44–20:45)
+        let idx = match self.atis_letter.get(&a.icao) {
             Some((m, i)) if *m == metar => *i,
             Some((_, i)) => (*i + 1) % 26,
             None => rand::random::<u8>() % 26,
         };
-        self.atis_letter = Some((metar, idx));
+        self.atis_letter.insert(a.icao.clone(), (metar, idx));
         const ALPHA: [&str; 26] = ["Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India",
             "Juliett", "Kilo", "Lima", "Mike", "November", "Oscar", "Papa", "Quebec", "Romeo", "Sierra", "Tango",
             "Uniform", "Victor", "Whiskey", "X-ray", "Yankee", "Zulu"];
@@ -864,8 +917,14 @@ impl App {
         // au départ, pas d'annonce moteurs arrêtés (repoussage, démarrage : « Prochaine à droite » le 10/12, 19:42:12)
         if self.taxi_callouts && s.gs_kt > 2.0 && !f.reversing && (inbound || s.engines) {
             if let Some((d, side, onto, i)) = f.next_turn() {
-                if (40.0..130.0).contains(&d) && f.said.insert(format!("t{i}")) {
-                    say.push(format!("Prochaine à {side}{}.", if onto.is_empty() { String::new() } else { format!(" sur {onto}") }));
+                // un seul virage annoncé par taxiway : « à droite sur BD9 » puis « à gauche sur BD9 » 20 s après
+                // (19/12 22:28:56–22:29:16) ; l'arrivée au poste dit « vers le poste », pas « sur poste »
+                let same_name = !onto.is_empty() && f.said.contains(&format!("n{onto}"));
+                if (40.0..130.0).contains(&d) && f.said.insert(format!("t{i}")) && !same_name {
+                    if !onto.is_empty() { f.said.insert(format!("n{onto}")); }
+                    let dest = if onto.to_lowercase().starts_with("poste") { format!(" vers le {}", onto.to_lowercase()) }
+                        else if onto.is_empty() { String::new() } else { format!(" sur {onto}") };
+                    say.push(format!("Prochaine à {side}{dest}."));
                 }
             }
             if let Some((d, rwy)) = f.next_crossing() {
@@ -1051,6 +1110,20 @@ impl App {
                 }
             }
         }
+        // « niveau 23000 pieds » → « niveau 230 » ; « niveau 5000 pieds » → « 5000 pieds » (19/12 21:55:10, 22:06:36)
+        if let Some(t) = out["say"].as_str().map(fix_level_words) { out["say"] = json!(t); }
+        // compte rendu d'incident annoncé une seule fois (répété dans l'autorisation d'approche, 19/12 22:20:00)
+        if let Some(t) = out["say"].as_str().map(String::from) {
+            if t.to_lowercase().contains("compte rendu d'incident") {
+                if self.hints.contains("incident_said") {
+                    let re = regex::Regex::new(r"(?i)\s*un compte rendu d'incident sera établi[^.]*\.").unwrap();
+                    out["say"] = json!(re.replace_all(&t, "").trim().to_string());
+                } else { self.hints.insert("incident_said"); }
+            }
+        }
+        // fréquence inconnue (inventée, ou d'un autre aéroport) : remplacée par la vraie fréquence de la position
+        // nommée (« Sol 121.900 » inventé à Brest, « Approche 121.155 » de Paris juste après Brest)
+        self.fix_frequency(out);
         // altitude donnée dans le texte mais pas dans les données : on la lit
         if out["set"]["altitude_ft"].as_f64().is_none() {
             if let Some(a) = out["say"].as_str().and_then(parse_altitude) {
@@ -1214,6 +1287,10 @@ impl App {
 
     /// « V1 132, VR 151, V2 160 » (check-list, réponse au copilote) : retenu pour l'analyse du décollage.
     fn note_takeoff_speeds(&mut self, text: &str) {
+        // « V 1 cent trente six V air cent quarante cinq » : chiffres en lettres et « V air » compris (19/12 20:56:53)
+        let text = hundreds_in_words(&correct::spelled_numbers(text));
+        let text = regex::Regex::new(r"(?i)\bv\s*(?:air|erre|r)\b").unwrap().replace_all(&text, "VR").to_string();
+        let text = text.as_str();
         let get = |re: &str| regex::Regex::new(re).ok()?.captures(text)?.get(1)?.as_str().parse::<f64>().ok()
             .filter(|v| (100.0..200.0).contains(v));
         if let Some(v) = get(r"(?i)\bv\s?1\b\W*(\d{3})") { self.v1 = Some(v); }
@@ -1253,6 +1330,70 @@ impl App {
         Some(ahead)
     }
 
+    /// Altitude minimale tirée du relief : sommet le plus haut dans les 25 NM (sonde X-Plane, ou TerrainRadar
+    /// affiché) + 1000 ft, + 2000 ft au-dessus de 5000 ft de relief, arrondie à la centaine supérieure.
+    fn relief_floor(&self) -> Option<i64> {
+        let r = self.last_raw.as_ref()?;
+        let mut top = (r.g("relief_ok") > 0.5).then(|| r.g("relief_max_ft"));
+        if r.g("tr_visible") > 0.5 && r.g("tr_high_ft") > 0.0 { top = Some(top.unwrap_or(0.0).max(r.g("tr_high_ft"))); }
+        let top = top?;
+        let margin = if top > 5000.0 { 2000.0 } else { 1000.0 };
+        Some((((top + margin) / 100.0).ceil() * 100.0) as i64)
+    }
+
+    fn relief_info(&self) -> Value {
+        let Some(r) = self.last_raw.as_ref() else { return Value::Null };
+        let Some(f) = self.relief_floor() else { return Value::Null };
+        json!({ "sommet_25nm_ft": r.g("relief_max_ft").round(), "devant_15nm_ft": r.g("relief_ahead_ft").round(),
+                "altitude_minimale_ft": f,
+                "regle": "En guidage radar ou sans procédure publiée, ne donne jamais une altitude sous altitude_minimale_ft." })
+    }
+
+    /// Cap et altitude pour rejoindre l'axe de la piste prévue (point à 10 NM dans l'axe), d'après la position réelle.
+    fn vectors_info(&mut self) -> Value {
+        let Some(s) = self.tracker.s.clone().filter(|s| !s.on_ground && self.tracker.been_airborne) else { return Value::Null };
+        let Some(r) = self.last_raw.clone() else { return Value::Null };
+        let Some(a) = self.tracker.dest.clone() else { return Value::Null };
+        let Some(rwy) = self.planned_runway() else { return Value::Null };
+        let ends = a.runway_ends();
+        let Some(e) = ends.iter().find(|e| e.name == rwy) else { return Value::Null };
+        // point d'interception : 10 NM avant le seuil, dans l'axe
+        let back = (e.brg + 180.0).to_radians();
+        let (ilat, ilon) = (e.thr.lat + 10.0 * back.cos() / 60.0,
+                            e.thr.lon + 10.0 * back.sin() / (60.0 * e.thr.lat.to_radians().cos().max(0.05)));
+        let brg_true = airport::bearing_deg(r.lat, r.lon, ilat, ilon);
+        let var = r.g("hdg_true") - r.g("hdg_mag");
+        let cap = ((brg_true - var).rem_euclid(360.0) / 5.0).round() * 5.0;
+        let dist = airport::haversine_m(r.lat, r.lon, ilat, ilon) * airport::M_TO_NM;
+        let axe = ((e.brg - var).rem_euclid(360.0)).round();
+        let intercept = ((a.elev_ft + 3000.0) / 100.0).ceil() as i64 * 100;
+        let floor = self.relief_floor().unwrap_or(0).max(intercept);
+        let cap = if cap == 0.0 { 360.0 } else { cap };
+        json!({ "piste": rwy, "cap_vers_interception": cap as i64, "distance_interception_nm": dist.round(),
+                "axe_piste_mag": axe as i64, "altitude_interception_ft": floor,
+                "altitude_actuelle_ft": (s.alt_ft / 100.0).round() * 100.0,
+                "regle": "Si le pilote demande des vecteurs ou se dit perdu : « prenez le cap … », une altitude jamais sous \
+                    altitude_interception_ft, puis, à 8-10 NM de l'axe, un cap à 30° de l'axe pour intercepter et \
+                    « autorisé approche ILS piste … »." })
+    }
+
+    /// Altitude sous l'altitude minimale du relief (pas de procédure publiée ici) : remontée, et expliquée.
+    fn guard_relief(&mut self, s: &tracker::State, out: &mut Value, a: f64) {
+        let Some(f) = self.relief_floor() else { return };
+        if a >= f as f64 - 50.0 || s.dist_dest_nm.is_some_and(|d| d < 8.0) || s.dist_origin_nm.is_some_and(|d| d < 5.0) { return; }
+        let say = out["say"].as_str().unwrap_or("").to_string();
+        let num = format!("{a:.0}");
+        let new_say = if say.contains(&num) { say.replace(&num, &f.to_string()) }
+            else { format!("{}, descendez et maintenez {f} pieds.", self.fp.callsign_spoken) };
+        log("radar", &format!("(altitude {num} ft sous l'altitude minimale du relief : remplacée par {f} ft)"));
+        out["say"] = json!(new_say);
+        if !out["set"].is_object() { out["set"] = json!({}); }
+        out["set"]["altitude_ft"] = json!(f);
+        if let Some(r) = out["reponse_attendue"].as_str().map(|r| r.replace(&num, &f.to_string())) { out["reponse_attendue"] = json!(r); }
+        self.atc_note = Some(format!("Relief jusqu'à {:.0} ft autour de toi : le contrôle ne te fait pas descendre sous {f} ft \
+            tant qu'il n'y a pas de procédure publiée.", self.last_raw.as_ref().map_or(0.0, |r| r.g("relief_max_ft").max(r.g("tr_high_ft")))));
+    }
+
     /// Une descente sous le profil de la carte est remontée au plancher ; une contrainte annulée clairement
     /// par le contrôleur est acceptée et expliquée par l'instructeur.
     fn guard_floor(&mut self, s: &tracker::State, out: &mut Value) {
@@ -1269,7 +1410,11 @@ impl App {
         let reminder = self.tracker.clr.altitude_ft.is_some_and(|c| (c as f64 - a).abs() < 60.0)
             && !low.contains("descendez") && (low.contains("maintenez") || low.contains("remontez") || low.contains("négatif"));
         if reminder { return; }
-        let Some(ahead) = self.arrival_floor() else { return };
+        let Some(ahead) = self.arrival_floor() else {
+            // pas de procédure publiée devant l'avion : le relief sert de plancher (3.6.9)
+            self.guard_relief(s, out, a);
+            return;
+        };
         if out["set"]["altitude_ft"].is_null() {
             if !out["set"].is_object() { out["set"] = json!({}); }
             out["set"]["altitude_ft"] = json!(a);
@@ -1379,11 +1524,37 @@ impl App {
         self.banner.replied();
         // message radio transmis par le copilote : directement à la station
         if let Some(m) = text.strip_prefix(COPILOT_RADIO) {
-            let Some(st) = resolve_station(&self.tracker, self.strict).filter(|s| s.kind != "ATIS") else {
+            // appel adressé à une position (« Sol, TN7… ») alors que COM1 est ailleurs : le copilote règle
+            // d'abord la bonne fréquence (appels au Sol sur l'ancienne fréquence, 19/12 20:45:15 ; boucle
+            // « Pas de station sur cette fréquence », 3.6.7)
+            let named = Self::kind_called(m);
+            let current = resolve_station(&self.tracker, self.strict).filter(|s| s.kind != "ATIS");
+            let mut st = current.clone();
+            if let Some(k) = named {
+                let here = current.as_ref().is_some_and(|c| c.kind == k
+                    || self.apt_for(k).is_some_and(|a| airport::kinds_for_freq(c.mhz, &a).iter().any(|x| x == k)));
+                if !here {
+                    if let (Some(f), Some(a)) = (self.freq_of(k), self.apt_for(k)) {
+                        self.tune_com1_only(f);
+                        st = Some(airport::Station { kind: k.into(), icao: a.icao.clone(), mhz: f });
+                    } else if k == "CTR" {
+                        let f = self.ctr_freq();
+                        self.tune_com1_only(f);
+                        let icao = self.tracker.dest.as_ref().map(|a| a.icao.clone()).unwrap_or_default();
+                        st = Some(airport::Station { kind: "CTR".into(), icao, mhz: f });
+                    }
+                } else if let Some(c) = st.as_mut() { c.kind = k.into(); }
+            }
+            let Some(st) = st else {
                 log("COPILOTE", "Pas de station sur cette fréquence, je ne peux pas transmettre.");
                 return true;
             };
             log("PILOTE", &format!("(copilote) {m}"));
+            // appel fait sur cette fréquence : un transfert en attente vers elle n'est plus à proposer
+            // (« Transfert vers le Sol… je l'appelle ? » 15 minutes après l'appel au Sol, 19/12 21:00:15)
+            if self.held_contact.as_ref().is_some_and(|(f, _)| (f - st.mhz).abs() < 0.004) { self.held_contact = None; self.call_ask = None; }
+            self.radio_queue.retain(|(_, x)| !matches!(x, RadioStep::Contact(f, _) if (f - st.mhz).abs() < 0.004));
+            self.called_on = Some(st.mhz);
             self.last_pilot = Some((m.to_string(), Instant::now()));
             self.push_tail(format!("Nous (copilote) : {m}"));
             self.copilot_on_air = true;
@@ -1515,7 +1686,7 @@ impl App {
         self.copilot_on_air = false;
         // (seule une émission radio du commandant remet le compteur à zéro : une réponse de check-list ne le fait plus,
         // la boucle de collationnement avec la Tour du 10/12, 19:53:59–19:56:05, venait de là)
-        self.auto_exchanges = 0;
+        self.auto_exchanges.clear();
         log("PILOTE", text);
         let Some(st) = resolve_station(&self.tracker, self.strict) else {
             let mut known = vec![];
@@ -1588,15 +1759,17 @@ impl App {
         if at.elapsed() > Duration::from_secs(90) { c.proposed = None; return false; }
         // déjà faite : on ne la relit pas
         if c.done.contains(&id) { c.proposed = None; return false; }
-        // le contrôle a parlé depuis la proposition (transfert…) : la proposition est périmée
-        if other_pending || atc_at.is_some_and(|t| t > at) { return false; }
+        // un appel ou un transfert attend sa réponse : le « oui » est pour lui. Un simple message du contrôle
+        // depuis la proposition ne la périme plus (« affirmatif » à la Preflight ignoré, 19/12 20:45:05)
+        let _ = atc_at;
+        if other_pending { return false; }
         let low = text.to_lowercase().replace('’', "'");
         let words = low.split_whitespace().count();
         let toks: Vec<&str> = low.split(|c: char| !c.is_alphanumeric() && c != 'é' && c != '\'').filter(|t| !t.is_empty()).collect();
         let no = ["pas tout de suite", "plus tard", "pas maintenant", "en attente", "on attend", "pas encore"].iter().any(|k| low.contains(k))
             || toks.iter().any(|t| matches!(*t, "non" | "négatif" | "attends" | "attend" | "attendez" | "standby"));
         let yes = ["oui", "ok", "okay", "d'accord", "c'est parti", "vas-y", "vas y", "allons-y", "on y va", "go", "affirm",
-                   "affirmatif", "roger", "ouais", "parfait", "yes", "let's go", "on la fait", "allez"].iter().any(|k| {
+                   "affirmatif", "confirmatif", "confirmé", "positif", "roger", "ouais", "parfait", "yes", "let's go", "on la fait", "allez"].iter().any(|k| {
             let t = low.trim_end_matches(['.', '!', ',']);
             t == *k || t.starts_with(&format!("{k} ")) || t.starts_with(&format!("{k},")) || t.ends_with(&format!(" {k}"))
         });
@@ -1729,7 +1902,7 @@ impl App {
         let orders = self.active_orders();
         let prenom = Some(correct::copilot_name()).filter(|n| !n.is_empty());
         let extra = json!({ "indicatif": self.fp.callsign_spoken, "phase": format!("{:?}", self.tracker.phase),
-            "station_ecoutee": station, "taches_confiees": self.duties.names(), "piste": self.tracker.clr.runway,
+            "station_ecoutee": station, "taches_confiees": self.duties.names(), "piste": self.current_rwy(),
             "autorisations_recues": serde_json::to_value(&self.tracker.clr).unwrap_or_default(),
             "etape_radio": sequence::next(&self.tracker).label(),
             "frequences": self.frequencies_for_copilot(), "meteo": self.meteo_info(),
@@ -1887,7 +2060,11 @@ impl App {
     fn copilot_answer(&mut self, out: &Value) {
         // tâche radio confiée, ou réponse à un appel que le copilote vient de faire lui-même (il collationne et
         // suit le transfert : « contactez le Départ » après son appel à la Tour)
-        if !(self.duties.radio || self.copilot_on_air) || self.auto_exchanges >= 3 { return; }
+        // garde-fou contre une boucle avec le contrôleur : au plus 4 collationnements en 90 s. Un simple compteur
+        // remis à zéro seulement quand le commandant parlait à la radio bloquait tout le reste du vol : transferts
+        // jamais suivis (Contrôle 21:23:20, Tour 22:20:22, 19/12)
+        while self.auto_exchanges.front().is_some_and(|t| t.elapsed() > Duration::from_secs(90)) { self.auto_exchanges.pop_front(); }
+        if !(self.duties.radio || self.copilot_on_air) || self.auto_exchanges.len() >= 4 { return; }
         // le commandant vient de parler lui-même au contrôleur : c'est lui qui gère cet échange
         if self.pilot_spoke_at.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) { return; }
         let txt = |k: &str| out[k].as_str().map(str::trim).filter(|t| !t.is_empty() && *t != "null").map(String::from);
@@ -1970,7 +2147,9 @@ impl App {
                 // (« Départ, TN7, en montée » émis sur la Tour, 10/12 19:58:23)
                 if let Some(f) = next_freq {
                     let who = airport::station_for_freq(f, &[self.tracker.origin.as_ref(), self.tracker.dest.as_ref()])
-                        .map(|st| the_station(&st.kind, &self.lang)).unwrap_or_else(|| "la fréquence".into());
+                        .map(|st| the_station(&st.kind, &self.lang))
+                        .or_else(|| ((f - self.ctr_freq()).abs() < 0.004).then(|| the_station("CTR", &self.lang)))
+                        .unwrap_or_else(|| "la fréquence".into());
                     let rl = r.to_lowercase();
                     let looks_call = ["prévol,", "sol,", "tour,", "départ,", "approche,", "contrôle,"].iter().any(|k| rl.starts_with(k));
                     if looks_call || !rl.contains(&format!("{f:.3}").replace('.', ".")) && !rl.contains("contact") {
@@ -1985,7 +2164,7 @@ impl App {
                     return;
                 }
                 self.last_readback = Some((norm, Instant::now()));
-                self.auto_exchanges += 1;
+                self.auto_exchanges.push_back(Instant::now());
                 // le contrôle change l'altitude ou le cap alors que le commandant a donné une consigne : on lui demande
                 let changes = out["set"]["altitude_ft"].as_f64().is_some() || say_low.contains("cap ")
                     || say_low.contains("descendez") || say_low.contains("montez");
@@ -2051,7 +2230,8 @@ impl App {
     /// Premier appel sur une nouvelle fréquence, d'après la position réelle : l'appel de l'étape en cours si elle
     /// concerne cette station (« Départ, TN7, passant 1500 pieds pour 10000 pieds »), sinon le texte prévu.
     fn first_call(&mut self, f: f64, fallback: Option<String>) -> String {
-        let kind = airport::station_for_freq(f, &[self.tracker.origin.as_ref(), self.tracker.dest.as_ref()]).map(|s| s.kind);
+        let kind = airport::station_for_freq(f, &[self.tracker.origin.as_ref(), self.tracker.dest.as_ref()]).map(|s| s.kind)
+            .or_else(|| ((f - self.ctr_freq()).abs() < 0.004).then(|| "CTR".to_string()));
         let step = sequence::next(&self.tracker);
         if kind.as_deref() == Some(step.station()) && self.step_not_possible(step).is_none() {
             if let Some((m, _)) = self.step_call(step) { return m; }
@@ -2069,7 +2249,9 @@ impl App {
         let apt = self.apt_for(step.station());
         let freq = apt.as_ref().and_then(|a| a.freq_of(&[step.station()]));
         let label = station_label(step.station(), &self.lang);
-        let info = apt.as_ref().map(|a| self.atis_info(a)).and_then(|v| v["lettre"].as_str().map(String::from))
+        // lettre annoncée seulement si l'ATIS de cet aéroport a été écouté (« information November » sans ATIS, 19/12 20:44:37)
+        let heard = apt.as_ref().is_some_and(|a| self.atis_heard.contains(&a.icao));
+        let info = apt.as_ref().filter(|_| heard).map(|a| self.atis_info(a)).and_then(|v| v["lettre"].as_str().map(String::from))
             .map(|l| format!(", information {l}")).unwrap_or_default();
         let rwy = self.planned_runway().unwrap_or_else(|| "?".into());
         let alt = self.tracker.s.as_ref().map(|s| (s.alt_ft / 100.0).round() * 100.0).unwrap_or(0.0);
@@ -2496,6 +2678,9 @@ impl App {
     /// sans réponse il ne fait rien (question reposée au bout de 2 min).
     fn call_allowed(&mut self, key: &str, question: &str) -> bool {
         if !self.ask_calls { return true; }
+        // radio confiée au copilote : en vol, un transfert se fait aussitôt, sans question (comme un vrai PM)
+        let in_flight = self.tracker.s.as_ref().is_some_and(|s| !s.on_ground);
+        if self.duties.radio && in_flight && key.starts_with("contact") { return true; }
         if self.call_ok.as_ref().is_some_and(|(k, t)| k == key && t.elapsed() < Duration::from_secs(30)) {
             self.call_ok = None;
             return true;
@@ -2752,6 +2937,7 @@ impl App {
         // la même fréquence sur COM1 : l'ATIS est déjà diffusé par la voie normale
         if self.tracker.s.as_ref().is_some_and(|s| (s.com1_mhz - f).abs() < 0.004) { return; }
         log("radio", &format!("COM2 sur l'ATIS de {} ({f:.3})", a.icao));
+        self.atis_heard.insert(a.icao.clone());
         let st = airport::Station { kind: "ATIS".into(), icao: a.icao.clone(), mhz: f };
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let (h, m) = ((secs / 3600) % 24, (secs / 60) % 60 / 10 * 10);
@@ -2980,6 +3166,66 @@ impl App {
 
     /// Fréquence du Contrôle en route (les fichiers d'X-Plane n'ont pas celles des centres) : une fréquence fixe
     /// par destination, au pas de 8,33 kHz, entre 125 et 135 MHz.
+    /// Position appelée en tête d'un message du pilote (« Sol, TN7… » → GND).
+    fn kind_called(m: &str) -> Option<&'static str> {
+        let first = m.trim().split([',', ' ']).next().unwrap_or("").to_lowercase();
+        match first.as_str() {
+            "prévol" | "prevol" | "délivrance" => Some("DEL"),
+            "sol" => Some("GND"),
+            "tour" => Some("TWR"),
+            "départ" | "depart" => Some("DEP"),
+            "approche" => Some("APP"),
+            "contrôle" | "controle" => Some("CTR"),
+            _ => None,
+        }
+    }
+
+    /// Position nommée dans une phrase du contrôle (« contactez le Sol… » → GND).
+    fn kind_named(text: &str) -> Option<&'static str> {
+        let l = text.to_lowercase();
+        let i = ["contactez", "appelez", "rappelez", "passez"].iter().filter_map(|w| l.find(w)).min()?;
+        let rest = &l[i..];
+        [("prévol", "DEL"), ("sol", "GND"), ("tour", "TWR"), ("départ", "DEP"), ("approche", "APP"), ("contrôle", "CTR"), ("atis", "ATIS")]
+            .iter().filter_map(|(w, k)| rest.find(w).map(|p| (p, *k))).min_by_key(|(p, _)| *p).map(|(_, k)| k)
+    }
+
+    /// Fréquence connue : celle d'un poste des aéroports du vol, ou la fréquence (fictive) du Contrôle.
+    fn freq_known(&self, f: f64) -> bool {
+        (f - self.ctr_freq()).abs() < 0.004
+            || self.airports().iter().any(|a| a.freqs.values().flatten().any(|x| (x.mhz - f).abs() < 0.004))
+    }
+
+    /// Fréquence juste de la position, pour l'aéroport qui convient au moment du vol.
+    fn freq_of(&self, kind: &str) -> Option<f64> {
+        if kind == "CTR" { return Some(self.ctr_freq()); }
+        let a = self.apt_for(kind)?;
+        a.freqs.get(kind).and_then(|v| v.first()).map(|f| f.mhz)
+    }
+
+    /// Remplace une fréquence inventée ou d'un autre aéroport, dans le texte et dans les données.
+    fn fix_frequency(&self, out: &mut Value) {
+        let Some(f) = out["set"]["next_frequency"].as_f64() else { return };
+        let say = out["say"].as_str().unwrap_or("").to_string();
+        let kind = Self::kind_named(&say);
+        let good = kind.and_then(|k| self.freq_of(k));
+        // fréquence connue mais d'un autre aéroport (Approche de Paris donnée à Brest) : aussi corrigée
+        let wrong_place = good.is_some_and(|g| (g - f).abs() > 0.004) && kind.is_some_and(|k| k != "CTR")
+            && self.airports().len() > 1;
+        if self.freq_known(f) && !wrong_place { return; }
+        let Some(g) = good else {
+            log("radar", &format!("(fréquence {f:.3} inconnue dans les données, sans poste reconnu : laissée)"));
+            return;
+        };
+        let txt = |x: f64| { let t = format!("{x:.3}"); if t.ends_with('0') { t[..t.len() - 1].to_string() } else { t } };
+        let mut new_say = say.clone();
+        for old in [format!("{f:.3}"), txt(f), format!("{f:.3}").replace('.', ",")] {
+            if new_say.contains(&old) { new_say = new_say.replace(&old, &format!("{g:.3}")); break; }
+        }
+        log("radar", &format!("(fréquence {f:.3} remplacée par {g:.3}, la vraie fréquence de ce poste)"));
+        out["say"] = json!(new_say);
+        out["set"]["next_frequency"] = json!(g);
+    }
+
     fn ctr_freq(&self) -> f64 {
         let icao = self.tracker.dest.as_ref().map(|a| a.icao.clone()).unwrap_or_default();
         let h = icao.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
@@ -3017,6 +3263,35 @@ impl App {
             {app:.3} »).", "en arrivée, à moins de 80 nautiques de la destination");
         log("radar", &ev);
         self.ask(&st, None, Some(&ev));
+    }
+
+    /// Alerte relief de TerrainRadar (si installé) : 1 = 60 s, 2 = 30 s avant la collision. Le copilote l'annonce,
+    /// le contrôleur fait monter à l'altitude minimale, l'instructeur explique ; noté pour le débriefing.
+    fn terrain_tick(&mut self) {
+        let (Some(s), Some(r)) = (self.tracker.s.clone(), self.last_raw.clone()) else { return };
+        let state = r.g("tr_state").round() as i64;
+        if s.on_ground || r.paused > 0.5 || state <= 0 {
+            if state <= 0 { self.terrain_level = 0; }
+            return;
+        }
+        if state <= self.terrain_level { return; }
+        self.terrain_level = state;
+        let floor = self.relief_floor().unwrap_or(((s.alt_ft + 2000.0) / 100.0).ceil() as i64 * 100);
+        if state >= 2 {
+            self.copilot_say("Terrain, pull up ! Pull up !");
+            self.instructor_say(&format!("Alerte relief à 30 secondes : pleine puissance, monte franchement (assiette 15°), \
+                ailes à plat, jusqu'à {floor} ft au moins."));
+        } else {
+            self.copilot_say("Caution terrain ! Relief devant.");
+            self.instructor_say(&format!("Relief à environ une minute : arrête la descente et remonte vers {floor} ft."));
+        }
+        self.tracker.note_incident("alerte_relief", format!("alerte relief {} s à {:.0} ft", if state >= 2 { 30 } else { 60 }, s.alt_ft));
+        if let Some(st) = resolve_station(&self.tracker, true).filter(|x| x.kind != "ATIS" && x.kind != "GND" && x.kind != "DEL") {
+            let ev = format!("ALERTE RELIEF : l'avion ({:.0} ft) va vers le relief. Donne immédiatement « alerte relief, \
+                montez immédiatement {floor} pieds » (et un cap qui s'éloigne du relief si besoin).", s.alt_ft);
+            log("radar", &ev);
+            self.ask(&st, None, Some(&ev));
+        }
     }
 
     /// Alertes d'attitude : « Bank angle » au-delà de 35° d'inclinaison, taux de descente extrême. Annoncées par le
@@ -3409,7 +3684,7 @@ impl App {
         // valeurs réelles pour les blancs ___ des réponses (cap, calage, carburant, vitesses notées…)
         let ab = raw.g("autobrake").round() as i64;
         let fill = checklist::Fill {
-            hdg: Some(raw.hdg_mag), baro_inhg: Some(raw.g("baro_inhg")), fuel_kg: Some(raw.g("fuel_kg")),
+            hdg: Some(raw.hdg_mag), baro_inhg: Some(raw.g("baro_inhg")), hpa: self.lang == "fr", fuel_kg: Some(raw.g("fuel_kg")),
             mcp_alt: Some(raw.g("ap_alt_dial")),
             autobrake: Some(match ab { 0 => "RTO".to_string(), 1 => "OFF".to_string(), n if n >= 6 => "MAX".to_string(), n => format!("{}", n - 1) }),
             v1: self.v1, vr: self.coach.as_ref().and_then(|c| c.vr), v2: self.coach.as_ref().and_then(|c| c.v2),
@@ -3653,7 +3928,7 @@ impl App {
             "autorisations_en_cours": {
                 "alignement": self.tracker.clr.lineup, "decollage": self.tracker.clr.takeoff,
                 "approche": self.tracker.clr.approach, "atterrissage": self.tracker.clr.landing,
-                "altitude_ft": self.tracker.clr.altitude_ft, "piste": self.tracker.clr.runway,
+                "altitude_ft": self.tracker.clr.altitude_ft, "piste": self.current_rwy(),
             },
             "derniers_messages": self.history_tail(6),
         });
@@ -3688,9 +3963,19 @@ impl App {
     }
 
     /// Piste autorisée par l'ATC, sinon piste en service de l'aéroport où l'on va.
+    /// Piste autorisée si elle est sur l'aéroport où l'on va (départ au sol, destination une fois en l'air).
+    fn current_rwy(&self) -> Option<String> {
+        let a = if self.tracker.been_airborne { self.tracker.dest.as_ref() } else { self.tracker.origin.as_ref() }?;
+        self.tracker.clr.runway.clone().filter(|r| a.runway_ends().iter().any(|e| e.name == *r))
+    }
+
     fn planned_runway(&mut self) -> Option<String> {
-        if let Some(r) = self.tracker.clr.runway.clone() { return Some(r); }
         let a = if self.tracker.been_airborne { self.tracker.dest.clone() } else { self.tracker.origin.clone() }?;
+        // piste autorisée, seulement si elle est bien sur cet aéroport : la piste du décollage ne sert pas à
+        // l'arrivée (« établi ILS piste 25L » à Paris, 19/12 22:24:23)
+        if let Some(r) = self.tracker.clr.runway.clone().filter(|r| a.runway_ends().iter().any(|e| e.name == *r)) {
+            return Some(r);
+        }
         self.active_runway_for(&a)
     }
 
@@ -3757,7 +4042,9 @@ impl App {
                 self.checklist_command(&format!("{name} checklist"));
             }
             ("/plan-roulage", _) => { self.banner.toggle_map(); }
-            ("/checklist-coche", _) => { if let Some(c) = self.checklists.as_mut() { c.tick_item(); } }
+            ("/checklist-coche", _) => {
+                if let Some(n) = self.checklists.as_mut().and_then(|c| c.tick_item()) { log("PILOTE", &format!("(check-list, bouton ✓ Coché) {n}")); }
+            }
             ("/checklist-stop", _) => { if let Some(c) = self.checklists.as_mut() { c.stop(); } }
             ("/checklist-reprise", _) => { self.checklist_command("reprends la checklist"); }
             ("/bandeau-installer", _) => {
@@ -3829,8 +4116,12 @@ impl App {
             let is_dest = dest_icao.as_deref() == Some(a.icao.as_str());
             let is_dep = dep_icao.as_deref() == Some(a.icao.as_str());
             let dist = s.and_then(|s| if is_dep { s.dist_origin_nm } else if is_dest { s.dist_dest_nm } else { None });
-            for kind in ["ATIS", "DEL", "GND", "TWR", "DEP", "APP"] {
+            let mut seen: Vec<f64> = vec![];
+            // la Tour avant le Sol et le Prévol : à Brest, ils partagent 120.100 et c'est la Tour qui s'affiche
+            for kind in ["ATIS", "TWR", "GND", "DEL", "DEP", "APP"] {
                 if let Some(f) = a.freqs.get(kind).and_then(|v| v.first()) {
+                    if seen.iter().any(|x| (x - f.mhz).abs() < 0.004) { continue; }
+                    seen.push(f.mhz);
                     let real = match s {
                         None => true,
                         Some(st) if st.on_ground => {
@@ -3965,6 +4256,7 @@ impl App {
         if key == self.last_station { return; }
         self.last_station = key;
         if let Some(st) = st.filter(|s| s.kind == "ATIS" && self.atis_ia) {
+            self.atis_heard.insert(st.icao.clone());
             // heure d'observation lisible (« observation de 19 heures 50 UTC »), pas un nombre que l'IA déforme
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
             let (h, m) = ((secs / 3600) % 24, (secs / 60) % 60 / 10 * 10);
@@ -4000,8 +4292,13 @@ fn build_app(cfg: &config::Config) -> Result<App, String> {
         log("Bandeau", "FlyWithLua est installé : Configuration → X-Plane → « Installer le bandeau dans X-Plane » pour voir les messages ATC dans le simulateur.");
     }
     log("Aéroports", "lecture des données X-Plane (la première fois peut prendre une minute)...");
-    let origin = airport::load_airport(&fp.origin, &cfg.xplane.path, &data::path("cache").to_string_lossy());
-    let dest = airport::load_airport(&fp.destination, &cfg.xplane.path, &data::path("cache").to_string_lossy());
+    let mut origin = airport::load_airport(&fp.origin, &cfg.xplane.path, &data::path("cache").to_string_lossy());
+    let mut dest = airport::load_airport(&fp.destination, &cfg.xplane.path, &data::path("cache").to_string_lossy());
+    let mut shared = vec![];
+    for a in [origin.as_mut(), dest.as_mut()].into_iter().flatten() {
+        let added = airport::fill_missing_roles(a);
+        if !added.is_empty() { shared.push(format!("{} : {}", a.icao, added.join(", "))); }
+    }
     let same = fp.origin == fp.destination;
     for (icao, a) in [(&fp.origin, &origin), (&fp.destination, &dest)].into_iter().take(if same { 1 } else { 2 }) {
         match a {
@@ -4012,6 +4309,9 @@ fn build_app(cfg: &config::Config) -> Result<App, String> {
             }
             None => log("Aéroports", &format!("{icao} introuvable dans apt.dat — vérifie le dossier X-Plane")),
         }
+    }
+    if !shared.is_empty() {
+        log("Aéroports", &format!("positions sans fréquence propre, assurées par un autre poste du même aéroport : {}", shared.join(" ; ")));
     }
 
     let brain = Brain::new(cfg.llm.clone(), &fp.callsign_spoken, &cfg.atc.language)?;
@@ -4196,10 +4496,10 @@ fn build_app(cfg: &config::Config) -> Result<App, String> {
         corrector, mic_confirm: cfg.mic.confirm, prompter: cfg.instructor.enabled && cfg.instructor.prompter,
         prompter_mode: cfg.instructor.prompter_mode.clone(), radio: stats::Radio::default(), flight_saved: false,
         history: stats::load_history(), last_atc: None, last_atc_kind: None, model: cfg.llm.model.clone(),
-        taxi_guidance: cfg.atc.taxi_guidance, atis_letter: None, procs_origin, procs_dest,
+        taxi_guidance: cfg.atc.taxi_guidance, atis_letter: HashMap::new(), atis_heard: Default::default(), procs_origin, procs_dest,
         copilot, pending: vec![], copilot_tests: Default::default(),
-        duties: copilot::Duties::default(), radio_queue: Default::default(), auto_exchanges: 0,
-        copilot_on_air: false, lined_up_since: None, descent_hint_at: None, attitude_alert_at: None, last_com2: 0, last_readback: None, radio_tail: Default::default(), established_call: None, holding_call: None, taxi_last_say: None,
+        duties: copilot::Duties::default(), radio_queue: Default::default(), auto_exchanges: Default::default(),
+        copilot_on_air: false, lined_up_since: None, descent_hint_at: None, attitude_alert_at: None, terrain_level: 0, last_com2: 0, last_readback: None, radio_tail: Default::default(), established_call: None, holding_call: None, taxi_last_say: None,
         hints: Default::default(), hold_since: None, vacated_since: None, copilot_call: None,
         copilot_said: Default::default(), test_queue: Default::default(),
         step_since: None, push_moved: false, push_origin: None, stopped_since: None,
@@ -4298,6 +4598,7 @@ fn run(app: &mut App, rx: &mpsc::Receiver<String>) -> Outcome {
                 app.departure_handoff_tick();
                 app.established_tick();
                 app.attitude_tick();
+                app.terrain_tick();
                 app.descent_tick();
                 app.holding_tick();
                 app.watch_atis_com2();
@@ -4526,6 +4827,48 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn vitesses_dites_en_lettres() {
+        let t = super::hundreds_in_words(&correct::spelled_numbers("Take off speed V 1 cent trente six V air cent quarante cinq V 2 cent cinquante quatre"));
+        assert_eq!(super::hundreds_in_words("cent quatre-vingt-dix"), "190");
+        let t = regex::Regex::new(r"(?i)\bv\s*(?:air|erre|r)\b").unwrap().replace_all(&t, "VR").to_string();
+        assert!(t.contains("136") && t.contains("VR 145") && t.contains("154"), "{t}");
+    }
+
+    #[test]
+    fn niveaux_bien_dits() {
+        assert_eq!(super::fix_level_words("TN7, descendez niveau 23000 pieds."), "TN7, descendez niveau 230.");
+        assert_eq!(super::fix_level_words("descendez niveau 5000 pieds pour IG27L"), "descendez 5000 pieds pour IG27L");
+        assert_eq!(super::fix_level_words("montez niveau 320"), "montez niveau 320");
+    }
+
+    #[test]
+    fn position_nommee() {
+        assert_eq!(App::kind_named("TN7, contactez le Sol 121.900 pour le repoussage"), Some("GND"));
+        assert_eq!(App::kind_named("TN7, contactez l'Approche 121.155."), Some("APP"));
+        assert_eq!(App::kind_named("TN7, contactez le Contrôle 126.535."), Some("CTR"));
+        assert_eq!(App::kind_called("Sol, TN7, au parking"), Some("GND"));
+        assert_eq!(App::kind_called("Approche, TN7, 14400 pieds"), Some("APP"));
+        assert_eq!(App::kind_called("TN7, bonjour"), None);
+    }
+
+    #[test]
+    fn brest_sans_sol() {
+        use std::collections::BTreeMap;
+        let f = |m: f64| vec![airport::Freq { mhz: m, name: String::new() }];
+        let mut freqs = BTreeMap::new();
+        freqs.insert("TWR".to_string(), f(120.1));
+        freqs.insert("DEP".to_string(), f(120.1));
+        freqs.insert("APP".to_string(), f(119.575));
+        let mut a = airport::Airport { icao: "LFRB".into(), name: "Brest".into(), elev_ft: 325.0, runways: vec![], freqs,
+            lat: 48.45, lon: -4.42, taxi: Default::default(), cache_version: 0 };
+        let added = airport::fill_missing_roles(&mut a);
+        assert!(added.contains(&"GND→TWR".to_string()), "{added:?}");
+        assert_eq!(a.freq_of(&["GND"]), Some(120.1));
+        assert_eq!(a.freq_of(&["DEL"]), Some(120.1));
+        assert_eq!(airport::kinds_for_freq(120.1, &a).len(), 4);
+    }
+
     #[test]
     fn collationnement_forme_nous() {
         let r = super::nous_readback("TN7, roulez point d'arrêt 26R via A", "TN7");

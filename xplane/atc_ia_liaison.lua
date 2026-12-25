@@ -43,7 +43,12 @@ local function split_index(path)
     return path, 0
 end
 
+-- valeurs calculées par ce script (relief sondé), demandées comme des datarefs « atcia/… »
+atcl_relief = { ok = 0, max_ft = 0, ahead_ft = 0 }
+
 local function open_ref(path)
+    local key = string.match(path, "^atcia/relief_(.+)$")
+    if key then return { pseudo = key } end
     local base, i = split_index(path)
     if XPLMFindDataRef ~= nil then
         local ok, h = pcall(XPLMFindDataRef, base)
@@ -56,6 +61,7 @@ end
 
 local function read_ref(r)
     if not r then return 0 end
+    if r.pseudo then return atcl_relief[r.pseudo] or 0 end
     local ok, v = pcall(function() return r.t[r.i] end)
     if not ok or v == nil then return 0 end
     if type(v) == "number" then return v end
@@ -197,6 +203,107 @@ function atcl_often()
     atcl_often_time = now
 end
 
+-- ---------------------------------------------------------------- relief (3.6.9)
+-- X-Plane connaît le relief du paysage chargé autour de l'avion : on le sonde (XPLMProbeTerrainXYZ) toutes les
+-- 5 secondes sur des cercles de 2 à 25 NM et devant l'avion (15 NM). ATC IA en tire une altitude minimale de
+-- sécurité pour le guidage radar. En cas d'échec (bibliothèque introuvable…), relief_ok reste à 0 et ATC IA s'en passe.
+local probe = { ready = false, failed = false, last = -100 }
+
+-- cap vrai de l'avion (lu à la demande : une dataref absente ne doit pas arrêter le script)
+local function heading_true()
+    if probe.psi == nil then
+        local ok, t = pcall(dataref_table, "sim/flightmodel/position/psi")
+        probe.psi = ok and t or false
+    end
+    if not probe.psi then return 0 end
+    local ok, v = pcall(function() return probe.psi[0] end)
+    return (ok and tonumber(v)) or 0
+end
+
+local function probe_init()
+    local ok, err = pcall(function()
+        local ffi = require("ffi")
+        ffi.cdef[[
+            typedef void * XPLMProbeRef;
+            typedef struct { int structSize; float locationX; float locationY; float locationZ;
+                float normalX; float normalY; float normalZ; float velocityX; float velocityY; float velocityZ;
+                int is_wet; } XPLMProbeInfo_t;
+            XPLMProbeRef XPLMCreateProbe(int inProbeType);
+            int XPLMProbeTerrainXYZ(XPLMProbeRef inProbe, float inX, float inY, float inZ, XPLMProbeInfo_t * outInfo);
+            void XPLMWorldToLocal(double inLatitude, double inLongitude, double inAltitude, double * outX, double * outY, double * outZ);
+            void XPLMLocalToWorld(double inX, double inY, double inZ, double * outLatitude, double * outLongitude, double * outAltitude);
+        ]]
+        local lib
+        if SYSTEM == "IBM" then lib = ffi.load("XPLM_64")
+        elseif SYSTEM == "LIN" then lib = ffi.load("Resources/plugins/XPLM_64.so")
+        else lib = ffi.load("Resources/plugins/XPLM.framework/XPLM") end
+        probe.ffi, probe.lib = ffi, lib
+        probe.ref = lib.XPLMCreateProbe(0)
+        probe.info = ffi.new("XPLMProbeInfo_t[1]")
+        probe.info[0].structSize = ffi.sizeof("XPLMProbeInfo_t")
+        probe.x, probe.y, probe.z = ffi.new("double[1]"), ffi.new("double[1]"), ffi.new("double[1]")
+        probe.la, probe.lo, probe.al = ffi.new("double[1]"), ffi.new("double[1]"), ffi.new("double[1]")
+    end)
+    if ok then probe.ready = true
+    else
+        probe.failed = true
+        logMsg("ATC IA liaison : sonde du relief indisponible (" .. tostring(err) .. ")")
+    end
+end
+
+-- altitude du sol (ft) au point lat/lon, ou nil hors du paysage chargé
+local function ground_ft(lat, lon)
+    local l = probe.lib
+    l.XPLMWorldToLocal(lat, lon, 0, probe.x, probe.y, probe.z)
+    if l.XPLMProbeTerrainXYZ(probe.ref, probe.x[0], probe.y[0], probe.z[0], probe.info) ~= 0 then return nil end
+    local i = probe.info[0]
+    l.XPLMLocalToWorld(i.locationX, i.locationY, i.locationZ, probe.la, probe.lo, probe.al)
+    return probe.al[0] * 3.28084
+end
+
+local function offset(lat, lon, nm, brg)
+    local r = math.rad(brg)
+    return lat + nm * math.cos(r) / 60, lon + nm * math.sin(r) / (60 * math.max(0.05, math.cos(math.rad(lat))))
+end
+
+function atcl_relief_tick()
+    if atcl_sub_id == nil or probe.failed then return end
+    local now = ATCL_TIME or 0
+    if now - probe.last < 5 and now >= probe.last then return end
+    probe.last = now
+    if not probe.ready then probe_init() if not probe.ready then return end end
+    local ok, err = pcall(function()
+        local lat, lon = LATITUDE, LONGITUDE
+        local maxf, ahead, n = -1000, -1000, 0
+        for _, d in ipairs({ 0, 2, 5, 10, 15, 20, 25 }) do
+            for b = 0, 330, 30 do
+                local la, lo = offset(lat, lon, d, b)
+                local g = ground_ft(la, lo)
+                if g then n = n + 1 if g > maxf then maxf = g end end
+                if d == 0 then break end
+            end
+        end
+        for d = 1, 15 do
+            for _, db in ipairs({ -10, 0, 10 }) do
+                local la, lo = offset(lat, lon, d, heading_true() + db)
+                local g = ground_ft(la, lo)
+                if g and g > ahead then ahead = g end
+            end
+        end
+        if n > 10 then
+            atcl_relief.ok, atcl_relief.max_ft, atcl_relief.ahead_ft = 1, math.floor(maxf), math.floor(math.max(ahead, 0))
+        else
+            atcl_relief.ok = 0
+        end
+    end)
+    if not ok then
+        probe.failed = true
+        atcl_relief.ok = 0
+        logMsg("ATC IA liaison : sonde du relief en erreur (" .. tostring(err) .. ")")
+    end
+end
+
+do_often("atcl_relief_tick()")
 do_every_frame("atcl_frame()")
 do_often("atcl_often()")
 logMsg("ATC IA liaison : script charge, en attente d'ATC IA")

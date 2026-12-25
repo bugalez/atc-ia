@@ -37,7 +37,8 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "volets_position", label: "Volets sur", what: Do::Value("flaps"), check: "flaps", param: "valeur" },
     Action { id: "aerofreins_armer", label: "Armer les aérofreins", what: Do::Set("sim/cockpit2/controls/speedbrake_ratio", -0.5), check: "speedbrake", param: "" },
     Action { id: "aerofreins_sortir", label: "Sortir les aérofreins", what: Do::Set("sim/cockpit2/controls/speedbrake_ratio", 1.0), check: "speedbrake", param: "" },
-    Action { id: "aerofreins_rentrer", label: "Rentrer les aérofreins", what: Do::Set("sim/cockpit2/controls/speedbrake_ratio", 0.0), check: "speedbrake", param: "" },
+    // commande d'X-Plane plutôt que la valeur : le 787 Magknight remettait sa poignée (« n'a pas pris », 19/12 22:41:40)
+    Action { id: "aerofreins_rentrer", label: "Rentrer les aérofreins", what: Do::Cmd("sim/flight_controls/speed_brakes_up_all"), check: "speedbrake", param: "" },
     Action { id: "feux_atterrissage_on", label: "Phares d'atterrissage allumés", what: Do::Cmd("sim/lights/landing_lights_on"), check: "lt_landing", param: "" },
     Action { id: "feux_atterrissage_off", label: "Phares d'atterrissage éteints", what: Do::Cmd("sim/lights/landing_lights_off"), check: "lt_landing", param: "" },
     Action { id: "feux_roulage_on", label: "Phare de roulage allumé", what: Do::Cmd("sim/lights/taxi_lights_on"), check: "lt_taxi", param: "" },
@@ -290,6 +291,9 @@ Réponds uniquement en JSON :
   (« vitesse de décollage 164 » reste « vitesse 164 » ; V1, VR, V2 seulement s'il les nomme, et compare avec
   "vitesses_notees"). Après un « négatif » du commandant, ne répète jamais la même chose : demande ce qui est faux
   (« Qu'est-ce que je dois corriger : la vitesse, le cap ou l'altitude ? »).
+- « C'est buggé », « ça ne marche pas », « laisse tomber » : un constat du commandant, pas un ordre sur les feux ni
+  sur la radio ; réponds « Compris » sans rien changer. Si le commandant a dit de ne pas appeler, n'appelle plus tant
+  qu'il ne l'a pas autorisé clairement (« vas-y », « appelle ») : « on lance les moteurs » n'est pas une autorisation d'appel.
 - « On est parti », « c'est parti », « on roule » : le commandant annonce qu'on se met en mouvement ; réponds
   « Check » (ou annonce la prochaine consigne de roulage), jamais « pas encore au point d'arrêt ».
 - Un « négatif » ou « pas pour le moment » sur une partie de la demande (« négatif pour la SID ») retire cette partie :
@@ -527,7 +531,12 @@ impl Duties {
                 Some((v, since)) if v == rwy_now => {
                     // traversée au roulage (pas d'autorisation de décollage, pas d'atterrissage) : 8 s ; sinon 4 s
                     let crossing = !t.clr.takeoff && !t.clr.lineup && !(t.been_airborne && t.s.as_ref().is_some_and(|s| s.gs_kt > 40.0));
-                    if since.elapsed() > Duration::from_secs(if crossing { 8 } else { 4 }) { self.on_runway = rwy_now; self.runway_change = None; }
+                    // aligné en attente du décollage : l'avion au bord du seuil peut « sortir » de la piste un instant ;
+                    // on ne quitte la piste qu'après 30 s (phares éteints puis rallumés, 19/12 21:17:25–21:17:37)
+                    let holding_lineup = !rwy_now && !t.been_airborne && (t.clr.lineup || t.clr.takeoff)
+                        && t.s.as_ref().is_some_and(|s| s.gs_kt < 30.0);
+                    let wait = if holding_lineup { 30 } else if crossing { 8 } else { 4 };
+                    if since.elapsed() > Duration::from_secs(wait) { self.on_runway = rwy_now; self.runway_change = None; }
                 }
                 _ => self.runway_change = Some((rwy_now, Instant::now())),
             }

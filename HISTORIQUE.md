@@ -3,6 +3,28 @@
 La version s'affiche au démarrage dans la console (`[ATC IA] version …`) et en haut à gauche de la page de contrôle.
 Le numéro suit la règle : **majeure.mineure.correctif** (ex. 2.0.0).
 
+## 3.6.9 — 20 décembre 2026
+Corrections après les vols LFRB → LFPG du 19 décembre (3.6.8) et d'avant (3.6.7), et guidage avec le relief.
+
+- **Aéroports sans fréquence Sol ou Prévol (Brest)** : un autre poste du même aéroport assure ces positions (la Tour, 120.100), comme en vrai. Plus jamais la fréquence d'un autre aéroport (20:45:01 « Contactez le Sol 121.610 », celui de Paris) ni la piste de Paris au roulage à Brest (21:00:32 « piste 27L »). La console de démarrage liste ces positions partagées.
+- **Fréquences inventées corrigées** : une fréquence absente des données, ou celle d'un autre aéroport, est remplacée par la vraie fréquence du poste nommé (« Sol 121.900 », « Approche 121.155 » juste après Brest, 3.6.7). Fin de la boucle « Pas de station sur cette fréquence » : le copilote règle la fréquence de la position qu'il appelle avant d'émettre (20:45:15, 20:45:29).
+- **Tour et Départ sur la même fréquence** : la bonne position selon le moment du vol (plus de [DÉPART] « TN7, Tour, alignez-vous », 21:14:00). Après le décollage, le Départ identifie l'avion et donne la montée (resté à 10 000 ft de 21:23 à 21:47). L'autorisation de décollage arrive après l'alignement sans la demander.
+- **Copilote chargé de la radio** : il collationne et suit chaque transfert en vol, sans question (Contrôle 21:23:20 et Tour 22:20:22 ignorés). Le garde-fou contre les boucles compte désormais 4 collationnements en 90 s, au lieu d'un compteur qui bloquait tout le reste du vol. Un transfert déjà appelé n'est plus reproposé (21:00:15). À Paris, il annonce la piste de Paris (22:24:23 « piste 25L »).
+- **Lettre ATIS** : une lettre par aéroport (November, Oscar, Quebec en une minute, 20:44–20:45) ; le copilote ne l'annonce qu'après avoir écouté l'ATIS.
+- **Altitude** : une descente non autorisée est toujours signalée, même après un premier écart (de 23 000 à 15 000 ft sans un mot, 22:01–22:06). Le compte rendu d'incident n'est annoncé qu'une fois (répété à 22:20:00). « Niveau 23000 pieds » devient « niveau 230 », « niveau 5000 pieds » devient « 5000 pieds ». Plus de « contactez l'Approche » par l'Approche (22:06:06). En croisière, c'est le Contrôle qui répond.
+- **SID et STAR de SimBrief** : ajoutées à la route à l'import (le champ route de SimBrief ne les contient pas) ; l'Approche suit alors la STAR et ses contraintes (22:06:36 : directement 5000 ft sans LUKI9W).
+- **Relief (nouveau)** : le script FlyWithLua sonde le relief d'X-Plane autour de l'avion (jusqu'à 25 NM) et devant lui. Sans procédure publiée, le contrôleur ne descend jamais sous le sommet + 1000 ft (+ 2000 ft au-dessus de 5000 ft de relief) ; l'instructeur explique la correction.
+- **Guidage radar sur demande (nouveau)** : « demande vecteurs pour l'ILS 27L », « je suis perdu » : le contrôleur connaît le cap vers l'interception (10 NM dans l'axe), l'altitude minimale et l'axe de la piste.
+- **TerrainRadar (DrGluck), s'il est installé** : à 60 s ou 30 s du relief, le copilote annonce « Caution terrain » ou « Pull up », le contrôleur fait monter immédiatement, l'instructeur explique, et l'alerte figure au débriefing. Son relief affiché complète la sonde.
+- **Check-lists** : « affirmatif » ou « confirmatif » lance la liste proposée même si le contrôle a parlé entre-temps (20:45:05, 20:45:31). Les éléments cochés au bouton « ✓ Coché » sont écrits dans le journal (22:09–22:13). Calage en hPa (« ALTIMETER 978 », pas 29.91) ; vitesses dites en lettres comprises (« V 1 cent trente six »). La Descent n'est proposée qu'à moins de 150 NM de la destination (21:34:19).
+- **Phares** : aligné en attente, ils ne s'éteignent plus si l'avion « sort » un instant de la piste (21:17:25–21:17:37).
+- **Roulage** : un seul virage annoncé par taxiway (« à droite sur BD9 » puis « à gauche sur BD9 », 22:28:56–22:29:16) ; « vers le poste B13 ».
+- **Aérofreins** : rentrés par la commande d'X-Plane (le 787 Magknight refusait la valeur, 22:41:40). À vérifier en vol.
+- **Instructeur et copilote** : l'instructeur vérifie ce que le copilote a vraiment fait avant de l'affirmer, et ne donne que les fréquences des données ; « c'est buggé » n'est plus un ordre pour le copilote, et un appel interdit le reste tant que le commandant ne l'autorise pas.
+- **Pas changé** : l'anticollision au parking (point 18, 22:47:31), en attente de l'accord du commandant. Le retard de VoiceStudio sur la première phrase et les pertes de liaison restent à surveiller.
+- **Tests** : 72 tests, dont Brest sans Sol, les positions nommées, les niveaux, les vitesses en lettres, SID/STAR de SimBrief et le calage en hPa.
+- Fichiers : `src/main.rs`, `src/airport.rs`, `src/brain.rs`, `src/tracker.rs`, `src/briefing.rs`, `src/checklist.rs`, `src/copilot.rs`, `src/coach.rs`, `src/xplane.rs`, `xplane/atc_ia_liaison.lua`, `Cargo.toml`, `.gitignore`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
 ## 3.6.8 — 16 décembre 2026
 Corrections après les vols KLAX → KLAX du 10 décembre et LFPG → LFRB du 11 décembre (faits en 3.6.7), et demandes du 15 et du 16 décembre.
 

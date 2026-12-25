@@ -1,6 +1,6 @@
 # Contrôleur aérien IA pour X-Plane (Rust)
 
-Version **3.6.8**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
+Version **3.6.9**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
 
 **Ubuntu (Linux)** : `bash installer_ubuntu.sh` dans le dossier atc-ia, puis `./lancer_ubuntu.sh`. Les voix sont des voix d'IA Piper, installées au premier lancement (≈ 150 Mo). Détails dans le guide PDF, section 17.
 
@@ -157,7 +157,7 @@ VoiceStudio fait parler le contrôle, le copilote et les pilotes du trafic avec 
 - **PNC (3.6.7)** : Hina, chef de cabine (`PNC_FR_f`), et Moana, au fond de la cabine (`PNC_FR2_f`, « cabine parée… »), sans effet radio. L'instructeur garde sa voix Piper.
 - Licence : le modèle OmniVoice et ses sons sont réservés à un usage non commercial.
 
-La voix ne bloque plus le programme. **COM2 pour l'ATIS (3.6.8)** : dis « Copilote, mets l'ATIS sur COM2 » ; COM1 reste sur le contrôle et l'ATIS est diffusé dès que COM2 est sur sa fréquence. En croisière, loin des aéroports, tu es au **Contrôle** (fréquence fictive), puis à l'Approche près de la destination. Le copilote crie « Bank angle » au-delà de 35° d'inclinaison et « Sink rate » en descente extrême. Quand **COM1 est sur l'ATIS**, le contrôleur et l'instructeur se taisent : leurs messages restent affichés en texte. Par défaut, l'ATIS est celui de X-Plane (laisse sa radio au-dessus de 0). Pour que l'IA le diffuse à la place, coche l'option dans Configuration et mets la radio de X-Plane à 0.
+La voix ne bloque plus le programme. **Relief et guidage radar (3.6.9)** : le script FlyWithLua sonde le relief d'X-Plane autour de l'avion ; sans procédure publiée, le contrôleur ne te fait jamais descendre sous le sommet le plus haut des 25 NM + 1000 ft (+ 2000 ft en montagne). Dis « demande vecteurs pour l'ILS 27L » ou « je suis perdu » : l'Approche te guide au cap jusqu'à l'interception. Avec le plugin **TerrainRadar** (DrGluck), ses alertes relief (60 s, 30 s) font réagir le copilote, le contrôleur et l'instructeur. Les aéroports sans fréquence Sol ou Prévol (Brest) utilisent celle de la Tour, et SimBrief ajoute la SID et la STAR à la route. **COM2 pour l'ATIS (3.6.8)** : dis « Copilote, mets l'ATIS sur COM2 » ; COM1 reste sur le contrôle et l'ATIS est diffusé dès que COM2 est sur sa fréquence. En croisière, loin des aéroports, tu es au **Contrôle** (fréquence fictive), puis à l'Approche près de la destination. Le copilote crie « Bank angle » au-delà de 35° d'inclinaison et « Sink rate » en descente extrême. Quand **COM1 est sur l'ATIS**, le contrôleur et l'instructeur se taisent : leurs messages restent affichés en texte. Par défaut, l'ATIS est celui de X-Plane (laisse sa radio au-dessus de 0). Pour que l'IA le diffuse à la place, coche l'option dans Configuration et mets la radio de X-Plane à 0.
 
 ### L'ordre des communications radio
 

@@ -249,6 +249,33 @@ impl Airport {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Station { pub kind: String, pub icao: String, pub mhz: f64 }
 
+/// Positions sans fréquence dans les données (Brest : ni Prévol ni Sol) : comme en vrai, un autre poste
+/// de l'aéroport les assure (la Tour en général). On ne prend jamais la fréquence d'un autre aéroport et
+/// on n'en invente jamais (« Sol 121.610 » de Paris donné à Brest, « Sol 121.900 » inventé, 19/12).
+/// Renvoie les positions ajoutées, pour le journal (« GND→TWR »).
+pub fn fill_missing_roles(a: &mut Airport) -> Vec<String> {
+    let mut added = vec![];
+    let rules: [(&str, &[&str]); 4] = [
+        ("TWR", &["GND", "DEL", "APP"]),
+        ("GND", &["TWR", "DEL", "APP"]),
+        ("DEL", &["GND", "TWR", "APP"]),
+        ("DEP", &["APP", "TWR"]),
+    ];
+    for (kind, from) in rules {
+        if a.freqs.get(kind).is_some_and(|v| !v.is_empty()) { continue; }
+        if let Some((src, v)) = from.iter().find_map(|k| a.freqs.get(*k).filter(|v| !v.is_empty()).map(|v| (*k, v.clone()))) {
+            a.freqs.insert(kind.to_string(), v);
+            added.push(format!("{kind}→{src}"));
+        }
+    }
+    added
+}
+
+/// Toutes les positions d'un aéroport sur une fréquence (Brest : Tour, Départ, Sol et Prévol sur 120.100).
+pub fn kinds_for_freq(mhz: f64, a: &Airport) -> Vec<String> {
+    a.freqs.iter().filter(|(_, l)| l.iter().any(|f| (f.mhz - mhz).abs() < 0.004)).map(|(k, _)| k.clone()).collect()
+}
+
 pub fn station_for_freq(mhz: f64, airports: &[Option<&Airport>]) -> Option<Station> {
     for a in airports.iter().flatten() {
         for (kind, list) in &a.freqs {

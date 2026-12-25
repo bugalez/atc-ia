@@ -18,6 +18,9 @@ RÈGLES DE PHRASÉOLOGIE
 - Commence toujours par l'indicatif de l'avion ({CALLSIGN}), EXACTEMENT sous cette forme : n'en utilise jamais une
   autre (ni code OACI, ni nom de compagnie), même si le pilote l'écorche. Une seule transmission radio, courte, comme un vrai contrôleur.
 - Chiffres prononcés selon l'usage radio (ex. « niveau trois cinq zéro », « un deux un décimale huit »).
+  Au-dessus de l'altitude de transition, un niveau de vol en centaines de pieds (« niveau 230 ») ; en dessous,
+  une altitude en pieds (« 5000 pieds »). Jamais « niveau 23000 pieds » ni « niveau 5000 pieds ».
+- En croisière loin des aéroports, c'est le « Contrôle » (fréquence du contexte) qui gère l'avion, pas l'Approche.
 - Utilise UNIQUEMENT les pistes et fréquences présentes dans le CONTEXTE. N'invente jamais de noms de taxiways.
 - ROULAGE : si le CONTEXTE contient "roulage", donne exactement cet itinéraire (« roulez point d'arrêt piste 25R
   via B, C »). Pour chaque piste de "pistes_a_traverser", ajoute « maintenez avant piste X » (le pilote rappellera
@@ -137,6 +140,10 @@ INCIDENTS (champ "incidents_en_cours" du CONTEXTE) — PRIORITÉ ABSOLUE, quelle
   Mets alors "incident_resolved": true dans "set". Tu peux ensuite reprendre normalement (nouvel alignement,
   nouvelle autorisation de décollage dans un message ultérieur).
 - Dépassement d'altitude : donne immédiatement l'altitude à rejoindre et le trafic éventuel, puis la suite.
+  Le compte rendu d'incident ne s'annonce qu'UNE fois, et seulement si "incidents" en contient un pas encore
+  annoncé ; ne le répète jamais dans les messages suivants (ni dans une autorisation d'approche).
+- Si tu dis « je vous rappelle », rappelle effectivement l'avion dès que possible (descente, cap) : ne le laisse
+  jamais sans consigne.
 - Si le pilote demande autre chose sans avoir réglé l'incident, rappelle-lui l'instruction en cours.
 
 FORMAT DE RÉPONSE : uniquement un objet JSON, sans texte autour :
@@ -218,7 +225,19 @@ pub fn station_label(kind: &str, lang: &str) -> &'static str {
 pub fn resolve_station(t: &Tracker, strict: bool) -> Option<Station> {
     let s = t.s.as_ref()?;
     let apts = [t.origin.as_ref(), t.dest.as_ref()];
-    if let Some(st) = station_for_freq(s.com1_mhz, &apts) {
+    if let Some(mut st) = station_for_freq(s.com1_mhz, &apts) {
+        // plusieurs positions sur la même fréquence (Brest 120.100 : Tour, Départ, Sol, Prévol) :
+        // celle qui correspond au moment du vol, sinon la Tour d'abord (« [DÉPART] TN7, Tour, alignez-vous », 19/12)
+        if let Some(a) = apts.iter().flatten().find(|a| a.icao == st.icao) {
+            let kinds = crate::airport::kinds_for_freq(s.com1_mhz, a);
+            if kinds.len() > 1 {
+                let want = station_by_phase(t).map(|x| x.kind).unwrap_or_default();
+                let pick = if kinds.contains(&want) { Some(want) } else {
+                    ["TWR", "GND", "DEL", "DEP", "APP", "ATIS"].iter().find(|k| kinds.iter().any(|x| x == *k)).map(|k| k.to_string())
+                };
+                if let Some(k) = pick { st.kind = k; }
+            }
+        }
         return Some(st);
     }
     let far = [s.dist_origin_nm, s.dist_dest_nm].iter().all(|d| d.is_none_or(|d| d > 40.0));

@@ -81,6 +81,14 @@ pub const DATAREFS: &[(&str, &str)] = &[
     ("lt_land0", "sim/cockpit2/switches/landing_lights_switch[0]"),
     ("lt_land1", "sim/cockpit2/switches/landing_lights_switch[1]"),
     ("lt_land2", "sim/cockpit2/switches/landing_lights_switch[2]"),
+    // --- 3.6.9 : relief sondé par le script FlyWithLua (valeurs calculées, pas des datarefs d'X-Plane)
+    ("relief_ok", "atcia/relief_ok"),
+    ("relief_max_ft", "atcia/relief_max_ft"),
+    ("relief_ahead_ft", "atcia/relief_ahead_ft"),
+    // TerrainRadar de DrGluck, s'il est installé (sinon 0)
+    ("tr_state", "drgluck/terrain_radar/gpws/terrain_prediction/state"),
+    ("tr_visible", "drgluck/terrain_radar/display1/visible"),
+    ("tr_high_ft", "drgluck/terrain_radar/display1/high_elevation_altitude"),
 ];
 
 /// Indicatif de la station captée par NAV1 (« IGPE »), si X-Plane le transmet.

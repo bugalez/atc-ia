@@ -33,6 +33,24 @@ pub fn parse_qnh(metar: &str) -> Option<String> {
         .map(|c| format!("altimètre {}.{} inHg", &c[1], &c[2]))
 }
 
+/// Ajoute à la route SimBrief la SID et la STAR choisies (le champ « route » ne les contient pas) : sans STAR,
+/// l'Approche faisait descendre directement vers l'approche, sans les contraintes de LUKI9W (19/12 22:06:36).
+/// Elles sont lues dans le journal de navigation : points « is_sid_star », étape montée (SID) ou descente (STAR).
+pub fn with_procedures(route: &str, ofp: &serde_json::Value) -> String {
+    let fixes = ofp.pointer("/navlog/fix").and_then(|f| f.as_array()).cloned().unwrap_or_default();
+    let proc_of = |stage: &str| fixes.iter()
+        .filter(|f| f["is_sid_star"].as_str() == Some("1") && f["stage"].as_str() == Some(stage))
+        .filter_map(|f| f["via_airway"].as_str().map(str::trim).filter(|x| !x.is_empty() && *x != "DCT").map(String::from))
+        .next();
+    let (sid, star) = (proc_of("CLB"), proc_of("DSC"));
+    let words: Vec<&str> = route.split_whitespace().collect();
+    let mut out = String::new();
+    if let Some(sd) = sid.filter(|x| !words.contains(&x.as_str())) { out.push_str(&sd); out.push(' '); }
+    out.push_str(route.trim());
+    if let Some(st) = star.filter(|x| !words.contains(&x.as_str())) { out.push(' '); out.push_str(&st); }
+    out
+}
+
 /// Complète le plan de vol avec le dernier OFP SimBrief de l'utilisateur.
 pub fn apply_simbrief(fp: &mut FlightPlan, username: &str) -> Result<(), String> {
     let v: serde_json::Value = client().get("https://www.simbrief.com/api/xml.fetcher.php")
@@ -44,7 +62,7 @@ pub fn apply_simbrief(fp: &mut FlightPlan, username: &str) -> Result<(), String>
     if let (Some(a), Some(n)) = (s("/general/icao_airline"), s("/general/flight_number")) {
         fp.callsign_icao = Some(format!("{a}{n}"));
     }
-    fp.route = s("/general/route").or(fp.route.take());
+    fp.route = s("/general/route").map(|r| with_procedures(&r, &v)).or(fp.route.take());
     fp.origin_rwy = s("/origin/plan_rwy").or(fp.origin_rwy.take());
     fp.destination_rwy = s("/destination/plan_rwy").or(fp.destination_rwy.take());
     fp.alternate = s("/alternate/icao_code").or(fp.alternate.take());
@@ -56,6 +74,17 @@ pub fn apply_simbrief(fp: &mut FlightPlan, username: &str) -> Result<(), String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn route_avec_sid_et_star() {
+        let ofp = serde_json::json!({ "navlog": { "fix": [
+            { "ident": "RB001", "via_airway": "SOME6W", "is_sid_star": "1", "stage": "CLB" },
+            { "ident": "SOMEN", "via_airway": "SOME6W", "is_sid_star": "1", "stage": "CLB" },
+            { "ident": "UPALO", "via_airway": "DCT", "is_sid_star": "0", "stage": "CRZ" },
+            { "ident": "KOLIV", "via_airway": "LUKI9W", "is_sid_star": "1", "stage": "DSC" } ] } });
+        assert_eq!(with_procedures("SOMEN UPALO LUKIP", &ofp), "SOME6W SOMEN UPALO LUKIP LUKI9W");
+        assert_eq!(with_procedures("SOMEN UPALO", &serde_json::json!({})), "SOMEN UPALO");
+    }
+
     #[test]
     fn wind_and_qnh() {
         let m = "LFPG 141830Z 26012G22KT 9999 FEW030 08/04 Q1017 NOSIG";

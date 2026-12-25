@@ -312,6 +312,9 @@ impl Tracker {
         new
     }
 
+    /// Écart signalé de l'extérieur (alerte relief de TerrainRadar…), noté pour le débriefing.
+    pub fn note_incident(&mut self, kind: &str, detail: String) { self.incident(kind, detail); }
+
     fn incident(&mut self, kind: &str, detail: String) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() % 86400).unwrap_or(0);
         self.incidents.push(Incident { kind: kind.into(), detail, heure: format!("{:02}:{:02}Z", t / 3600, (t / 60) % 60), traite: false });
@@ -370,6 +373,13 @@ impl Tracker {
             self.once("handoff_dep".into(), format!("L'avion a décollé et passe {:.0} ft sol. La tour doit le \
                 transférer au départ{}", s.agl_ft, fmt_f(dep)), &mut ev);
         }
+        // Tour et Départ sur la même fréquence (Brest 120.100) : pas de transfert, mais le Départ doit identifier
+        // l'avion et le faire monter (resté à 10 000 ft sans un mot de 21:23 à 21:47, 19/12)
+        if self.phase == Phase::Departure && s.agl_ft > 1500.0 && on_dep && !c.landing {
+            self.once("dep_same_freq".into(), format!("L'avion a décollé et passe {:.0} ft sol, sur la fréquence commune \
+                Tour/Départ. Comme Départ : annonce « contact radar » et donne-lui la montée (niveau de croisière du plan, \
+                ou un niveau intermédiaire), avec la route (direct le premier point).", s.agl_ft), &mut ev);
+        }
 
         // --- en vol : altitude
         if !s.on_ground && !c.approach {
@@ -411,8 +421,12 @@ impl Tracker {
                 } else {
                     format!("L'avion descend SOUS l'altitude autorisée ({:.0} ft pour {alt} ft autorisés).", s.alt_ft)
                 };
+                // une nouvelle alerte tous les 2000 ft de plus : un premier écart signalé (414 ft) ne rend plus
+                // aveugle à une descente de 8000 ft sans autorisation (22:01–22:06, 19/12)
+                let depth = ((-diff - 400.0) / 2000.0).floor().max(0.0) as i64;
+                let key = if depth == 0 { format!("altbust_{alt}") } else { format!("altbust_{alt}_{depth}") };
                 if diff < -400.0 && s.vs_fpm < -300.0 && self.reached_alt == Some(alt) && !below_ok
-                    && self.once(format!("altbust_{alt}"), below_msg, &mut ev) {
+                    && self.once(key, below_msg, &mut ev) {
                         self.incident("depassement_altitude", format!("descente à {:.0} ft pour {alt} ft autorisés", s.alt_ft));
                     }
             }
@@ -426,8 +440,11 @@ impl Tracker {
         }
 
         // --- arrivée
-        if self.phase == Phase::Approach && prev == Phase::Enroute {
-            let app = self.dest.as_ref().and_then(|a| a.freq_of(&["APP"]));
+        let app_f = self.dest.as_ref().and_then(|a| a.freq_of(&["APP"]));
+        // déjà sur l'Approche : pas de « contactez l'Approche » par l'Approche elle-même (22:06:06, 19/12)
+        let on_app = app_f.is_some_and(|f| (f - s.com1_mhz).abs() < 0.004);
+        if self.phase == Phase::Approach && prev == Phase::Enroute && !on_app {
+            let app = app_f;
             self.once("handoff_app".into(), format!("L'avion est à {:.0} NM de destination à {:.0} ft. Le \
                 contrôle en route doit le transférer à l'approche{}", s.dist_dest_nm.unwrap_or(0.0), s.alt_ft, fmt_f(app)), &mut ev);
         }

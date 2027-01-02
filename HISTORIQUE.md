@@ -3,6 +3,17 @@
 La version s'affiche au démarrage dans la console (`[ATC IA] version …`) et en haut à gauche de la page de contrôle.
 Le numéro suit la règle : **majeure.mineure.correctif** (ex. 2.0.0).
 
+## 3.7.0 — 25 décembre 2026
+X-Plane 12, interphone plus simple et réglages plus courts.
+
+- **X-Plane 12** : ATC IA lit les aéroports au nouvel emplacement de X-Plane 12 (`Global Scenery/Global Airports`), avec un cache séparé de celui de X-Plane 11. La console indique la version au démarrage (« X-Plane 12 (dossier…) »). Au premier lancement, le X-Plane le plus récent trouvé est choisi. La liaison FlyWithLua marchait déjà (25/12 21:18:57 « connecté »).
+- **Carte « Simulateur »** dans l'essentiel de la Configuration : liste des X-Plane 11 et 12 trouvés (Steam, autres bibliothèques Steam, dossiers courants) ; on passe de l'un à l'autre sans chercher le dossier dans les réglages avancés (le chemin était resté sur X-Plane 11, 25/12).
+- **Interphone, règle du commandant** : tout va au copilote, questions comprises ; l'instructeur seulement si la phrase commence par « Instructeur », quelle que soit la touche. Avant, « Est-ce que tu peux t'occuper des communications radio… ? » partait chez l'instructeur, qui refusait (25/12 21:19:23, 21:19:47, 21:20:15, 21:20:41). Le copilote répond lui-même aux questions de procédure et prend une tâche demandée en forme de question.
+- **Réglages avancés** : se replient vraiment (une règle d'affichage l'emportait sur « caché » : « Réglages avancés ne se déplie pas », 25/12) ; case « Chercher un réglage » ; une seule partie ouverte à la fois, qui vient en haut de l'écran.
+- **Code plus propre** : les anciennes règles qui devinaient à l'oreille si une phrase était pour l'instructeur sont supprimées.
+- **Tests** : 73 tests, dont les aéroports de X-Plane 12 et le tri de l'interphone.
+- Fichiers : `src/main.rs`, `src/airport.rs`, `src/copilot.rs`, `src/web.rs`, `ui/index.html`, `Cargo.toml`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
 ## 3.6.9 — 20 décembre 2026
 Corrections après les vols LFRB → LFPG du 19 décembre (3.6.8) et d'avant (3.6.7), et guidage avec le relief.
 

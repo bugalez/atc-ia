@@ -1,6 +1,6 @@
 # Contrôleur aérien IA pour X-Plane (Rust)
 
-Version **3.6.9**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
+Version **3.7.0**. Pour savoir ce qui a changé entre les versions, lis `HISTORIQUE.md`. La version s'affiche aussi au démarrage et en haut de la page.
 
 **Ubuntu (Linux)** : `bash installer_ubuntu.sh` dans le dossier atc-ia, puis `./lancer_ubuntu.sh`. Les voix sont des voix d'IA Piper, installées au premier lancement (≈ 150 Mo). Détails dans le guide PDF, section 17.
 
@@ -34,6 +34,12 @@ Le **deuxième alternat** (« Touche pour parler à l'instructeur » et « Bouto
 - au **copilote** : les ordres et les annonces (« occupe-toi de la radio », « appelle le Départ », « stop », « gear up », « AP activé », « trois vertes »), même sans dire « Copilote » ;
 - à l'**instructeur** : les questions et demandes d'explication (« on fait quoi ? », « pourquoi… », « qu'est-ce que je réponds ? ») ;
 - « Copilote, … » ou « Instructeur, … » au début choisit le destinataire.
+
+**Interphone (3.7.0)** : tout ce que tu dis à l'interphone va au copilote, questions comprises (« est-ce que tu peux t'occuper de la radio ? »). Pour parler à l'instructeur, commence par « **Instructeur,** … », quelle que soit la touche ; « Cabine, … » reste pour les PNC et « ? » écrit sur la page pour l'instructeur.
+
+**X-Plane 12 (3.7.0)** : ATC IA marche avec X-Plane 11 et X-Plane 12. Dans Configuration, la carte **Simulateur** liste les X-Plane trouvés sur l'ordinateur : choisis-en un, « Enregistrer et appliquer », puis relance X-Plane. Il faut **FlyWithLua pour X-Plane 12** dans `X-Plane 12/Resources/plugins` (ATC IA y dépose ses scripts), les **données Navigraph pour X-Plane 12** (Navigraph Hub) et des plugins en version X-Plane 12. Baisse le volume de l'ATC de X-Plane 12 (Réglages → Son) pour ne pas avoir deux contrôleurs. Les aéroports de X-Plane 12 ont leur propre cache.
+
+**Réglages avancés (3.7.0)** : une case **« Chercher un réglage »** en haut n'affiche que les parties qui contiennent le mot (micro, dossier, SimBrief…) ; une seule partie s'ouvre à la fois.
 
 Sur l'alternat radio, une phrase de bord dite par erreur (« appelle le contrôle pour la montée », « occupe-toi des feux ») n'est pas transmise : elle est redirigée vers l'interphone.
 

@@ -67,6 +67,42 @@ fn local_xy(lat0: f64, lon0: f64, lat: f64, lon: f64) -> (f64, f64) {
 }
 
 // ------------------------------------------------------------------ apt.dat
+/// Version de X-Plane d'après son dossier : 12 si les aéroports mondiaux sont dans « Global Scenery »
+/// (X-Plane 12 les a sortis de « Custom Scenery »), sinon 11.
+pub fn xplane_version(xp: &Path) -> u8 {
+    let g = xp.join("Global Scenery");
+    if g.join("Global Airports").is_dir() || g.join("X-Plane 12 Global Scenery").is_dir() { 12 } else { 11 }
+}
+
+/// Installations de X-Plane 11 et 12 trouvées sur cet ordinateur (Steam, dossiers courants), pour le choix rapide
+/// de la page : (dossier, version).
+pub fn find_xplane_installs() -> Vec<(String, u8)> {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let h = Path::new(&home);
+    let mut libs: Vec<PathBuf> = [".steam/steam", ".local/share/Steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"]
+        .iter().map(|d| h.join(d)).collect();
+    // bibliothèques Steam supplémentaires (autre disque) : lignes « "path" "…" » de libraryfolders.vdf
+    for l in libs.clone() {
+        if let Ok(t) = std::fs::read_to_string(l.join("steamapps/libraryfolders.vdf")) {
+            for line in t.lines() {
+                let parts: Vec<&str> = line.split('"').collect();
+                if parts.len() >= 4 && parts[1] == "path" { libs.push(PathBuf::from(parts[3].replace("\\\\", "\\"))); }
+            }
+        }
+    }
+    let mut dirs: Vec<PathBuf> = vec![];
+    for l in &libs { for v in ["X-Plane 11", "X-Plane 12"] { dirs.push(l.join("steamapps/common").join(v)); } }
+    for v in ["X-Plane 11", "X-Plane 12"] { dirs.push(h.join(v)); dirs.push(h.join("Jeux").join(v)); }
+    let mut out: Vec<(String, u8)> = vec![];
+    for d in dirs {
+        if !d.join("Resources").is_dir() { continue; }
+        let real = std::fs::canonicalize(&d).unwrap_or(d.clone());
+        let p = real.to_string_lossy().into_owned();
+        if !out.iter().any(|(x, _)| *x == p) { out.push((p, xplane_version(&real))); }
+    }
+    out
+}
+
 pub fn find_apt_dat_files(xp: &Path) -> Vec<PathBuf> {
     let mut files = vec![];
     let custom = xp.join("Custom Scenery");
@@ -82,6 +118,9 @@ pub fn find_apt_dat_files(xp: &Path) -> Vec<PathBuf> {
         let g = custom.join("Global Airports").join("Earth nav data").join("apt.dat");
         if g.is_file() { files.push(g); }
     }
+    // X-Plane 12 : les aéroports mondiaux sont dans « Global Scenery/Global Airports »
+    let g12 = xp.join("Global Scenery").join("Global Airports").join("Earth nav data").join("apt.dat");
+    if g12.is_file() { files.push(g12); }
     let d = xp.join("Resources").join("default scenery").join("default apt dat")
         .join("Earth nav data").join("apt.dat");
     if d.is_file() { files.push(d); }
@@ -147,7 +186,9 @@ pub fn valid_icao(icao: &str) -> bool {
 pub fn load_airport(icao: &str, xplane_path: &str, cache_dir: &str) -> Option<Airport> {
     if !valid_icao(icao) { return None; }
     let _ = std::fs::create_dir_all(cache_dir);
-    let cache = Path::new(cache_dir).join(format!("{}.json", icao.to_uppercase()));
+    // un cache par version : les aéroports (portes, taxiways) ne sont pas les mêmes dans X-Plane 11 et 12
+    let tag = if xplane_version(Path::new(xplane_path)) == 12 { ".xp12" } else { "" };
+    let cache = Path::new(cache_dir).join(format!("{}{tag}.json", icao.to_uppercase()));
     if let Ok(txt) = std::fs::read_to_string(&cache) {
         if let Ok(a) = serde_json::from_str::<Airport>(&txt) {
             if a.cache_version >= CACHE_VERSION { return Some(a); }
@@ -372,6 +413,19 @@ fn parse_ils_in_file(path: &Path, icao: &str) -> Result<(Vec<Ils>, usize, usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn aeroports_x_plane_12() {
+        let base = std::env::temp_dir().join(format!("atcia-xp12-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let ead = base.join("Global Scenery/Global Airports/Earth nav data");
+        std::fs::create_dir_all(&ead).unwrap();
+        std::fs::write(ead.join("apt.dat"), "I\n1200 Version\n").unwrap();
+        assert_eq!(xplane_version(&base), 12);
+        assert!(find_apt_dat_files(&base).iter().any(|f| f.starts_with(base.join("Global Scenery"))));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(xplane_version(Path::new("/nulle/part")), 11);
+    }
+
     #[test]
     fn ils_parsing() {
         let dir = std::env::temp_dir().join("atc_ils_test");

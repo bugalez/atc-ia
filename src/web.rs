@@ -308,6 +308,9 @@ pub fn start(cfg_path: String, port: u16, lan: bool, token: String, tx: Sender<S
                     json_resp(req, 200, json!({ "ok": ok }));
                 }
                 (tiny_http::Method::Get, "/api/config") => json_resp(req, 200, config_for_page(&cfg_path)),
+                // X-Plane 11 et 12 trouvés sur l'ordinateur, pour le choix rapide « Simulateur » (3.7.0)
+                (tiny_http::Method::Get, "/api/xplanes") => json_resp(req, 200, json!({ "installs":
+                    crate::airport::find_xplane_installs().into_iter().map(|(p, v)| json!({ "path": p, "version": v })).collect::<Vec<_>>() })),
                 (tiny_http::Method::Post, "/api/config") => match save_from_page(&cfg_path, &body) {
                     Ok(()) => {
                         let _ = tx.send("/reload".into());

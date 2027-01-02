@@ -143,28 +143,6 @@ fn crew_imperative(text: &str, callsign: &str) -> bool {
      "mets la fréquence", "appelle "].iter().any(|k| low.starts_with(k))
 }
 
-/// Demande d'explication (à l'instructeur, même adressée au copilote).
-fn wants_explanation(text: &str) -> bool {
-    let low = text.to_lowercase().replace('’', "'");
-    ["traduis", "rien compris", "pas compris", "explique", "explicite", "c'est quoi", "ça veut dire", "en français"]
-        .iter().any(|k| low.contains(k))
-}
-
-/// Interphone : la phrase est-elle pour l'instructeur (question, demande d'explication ou de conseil) ?
-/// Sinon elle va au copilote (ordres, annonces, demandes d'action).
-fn for_instructor(text: &str) -> bool {
-    let low = text.to_lowercase().replace('’', "'");
-    // question sur ce que fait le copilote (« tu n'as pas entendu ? je t'ai demandé… », « tu veux allumer… ? ») :
-    // c'est lui qui répond, pas l'instructeur (6/12 17:50:52 « Je n'ai pas cette main »)
-    if ["je t'ai demandé", "je te t'ai", "je t'avais demandé", "tu n'as pas", "t'as pas", "tu veux ", "tu fais quoi", "tu es en train",
-        "t'es en train", "pourquoi tu", "tu as fait", "t'as fait", "tu m'entends", "tu m'as entendu"].iter().any(|k| low.contains(k)) {
-        return false;
-    }
-    is_question(text) || wants_explanation(text) || ["explique", "explicite", "conseil", "on fait quoi", "je fais quoi", "que dois", "qu'est-ce",
-        "c'est quoi", "dois-je", "faut-il", "problème", "je renseigne", "je dis quoi", "à quel moment", "quand est-ce",
-        "je comprends pas", "je ne comprends pas"].iter().any(|k| low.contains(k))
-}
-
 /// Début d'un message radio transmis par le copilote (tâche « radio » confiée).
 const COPILOT_RADIO: &str = "[copilote] ";
 const COM1_DATAREF: &str = "sim/cockpit2/radios/actuators/com1_frequency_hz_833";
@@ -1577,7 +1555,7 @@ impl App {
             let raw = text.trim_start_matches([mic::MARK, mic::MARK_INSTR, mic::MARK_COPILOT]).trim();
             fixed = {
                 let f = self.corrector.fix(raw);
-                if to_copilot && correct::addressee(&f).is_none_or(|(w, _)| w != "copilote") { format!("Copilote, {f}") } else { f }
+                if to_copilot && correct::addressee(&f).is_none() { format!("Copilote, {f}") } else { f }
             };
             if fixed != raw { log("Micro", &format!("entendu « {raw} », corrigé")); }
             // phrase pour le copilote ou la cabine dite sur l'alternat radio (« Contacte la cabine… », 6/12 17:13:02) :
@@ -1729,16 +1707,18 @@ impl App {
 
     /// Interphone de bord : « Copilote, … » au copilote, « Instructeur, … » à l'instructeur ; sans nom, les
     /// questions et demandes d'explication vont à l'instructeur, les ordres et les annonces au copilote.
+    /// Interphone, règle du commandant (25/12) : tout va au copilote, questions comprises ; l'instructeur
+    /// seulement quand la phrase commence par « Instructeur », quelle que soit la touche. Avant, une demande
+    /// en forme de question (« Est-ce que tu peux t'occuper de la radio ? ») partait chez l'instructeur
+    /// (X-Plane 12, 25/12 21:19:23 à 21:20:42).
     fn intercom(&mut self, text: &str) {
         match correct::addressee(text) {
-            // « Copilote, traduis-moi ça », « j'ai rien compris » : c'est l'instructeur qui explique
-            Some(("copilote", r)) if self.copilot.is_some() && self.coach.is_some() && wants_explanation(&r) && self.pending_confirm.is_none() =>
-                self.instructor_question(&r),
-            Some(("copilote", r)) if self.copilot.is_some() => { if !r.is_empty() { self.copilot_request(&r); } }
-            Some(("copilote", r)) if !r.is_empty() => self.instructor_question_as(&format!("(au copilote) {r}"),
+            Some(("instructeur", r)) => { if !r.is_empty() { self.instructor_question(&r); } }
+            Some((_, r)) if self.copilot.is_some() => { if !r.is_empty() { self.copilot_request(&r); } }
+            Some((_, r)) if !r.is_empty() => self.instructor_question_as(&format!("(au copilote) {r}"),
                 &format!("(le pilote parle à son copilote, mais le copilote est désactivé dans la configuration. Tu es l'INSTRUCTEUR : ne te fais jamais passer pour le copilote, ne réponds pas à sa place ; dis-lui en une phrase de le faire lui-même et comment) {r}")),
-            Some((_, r)) => if !r.is_empty() { self.instructor_question(&r); },
-            None if self.copilot.is_some() && !for_instructor(text) => self.copilot_request(text),
+            Some(_) => {}
+            None if self.copilot.is_some() => self.copilot_request(text),
             None => self.instructor_question(text),
         }
     }
@@ -1938,9 +1918,10 @@ impl App {
         web::set_thinking(false);
         match res {
             Some(Ok(u)) => {
-                // question de technique ou de procédure : c'est l'instructeur qui répond
-                if u.to_instructor && self.coach.is_some() && u.actions.is_empty() && u.radio.is_none() {
-                    self.instructor_question(text);
+                // l'instructeur ne répond que s'il est nommé (règle du 25/12) ; si le copilote n'a rien dit,
+                // il répond lui-même plutôt que de passer la main
+                if u.to_instructor && u.say.is_empty() && u.actions.is_empty() && u.radio.is_none() {
+                    self.copilot_say("Je ne sais pas, commandant : demande à l'instructeur en commençant par « Instructeur ».");
                     return;
                 }
                 // consigne du commandant : retenue, et respectée par la partie automatique
@@ -4322,7 +4303,8 @@ fn build_app(cfg: &config::Config) -> Result<App, String> {
                 Ok(false) => {}
                 Err(e) => log("X-Plane", &format!("{e}. Installe FlyWithLua NG, ou choisis la liaison « UDP » dans Configuration → X-Plane.")),
             }
-            log("X-Plane", "liaison par FlyWithLua (fichiers du dossier Output d'X-Plane), sans le réseau UDP");
+            log("X-Plane", &format!("X-Plane {} ({}) — liaison par FlyWithLua (fichiers du dossier Output d'X-Plane), sans le réseau UDP",
+                airport::xplane_version(std::path::Path::new(&cfg.xplane.path)), cfg.xplane.path));
             xplane::XPlane::new_lua(&cfg.xplane.path).map_err(|e| format!("liaison FlyWithLua : {e}"))?
         }
         _ => {
@@ -4691,11 +4673,11 @@ fn linux_first_run(cfg_path: &str) {
     if let Some(st) = mic::input_status() { log("Micro", &format!("alternat sous Linux — {st}")); }
     if let Ok(mut c) = config::load(cfg_path) {
         if c.xplane.path.trim().is_empty() {
-            let home = std::env::var("HOME").unwrap_or_default();
-            let cands = [".steam/steam/steamapps/common/X-Plane 11", ".local/share/Steam/steamapps/common/X-Plane 11",
-                         "X-Plane 11", "Jeux/X-Plane 11", ".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps/common/X-Plane 11"];
-            if let Some(p) = cands.iter().map(|c| std::path::Path::new(&home).join(c)).find(|p| p.join("Resources").is_dir()) {
-                c.xplane.path = p.to_string_lossy().into_owned();
+            // le plus récent d'abord (X-Plane 12, puis 11)
+            let mut found = airport::find_xplane_installs();
+            found.sort_by_key(|x| std::cmp::Reverse(x.1));
+            if let Some((p, _)) = found.into_iter().next() {
+                c.xplane.path = p;
                 let _ = config::save(cfg_path, &c);
                 log("X-Plane", &format!("dossier trouvé : {}", c.xplane.path));
             }
@@ -4881,15 +4863,11 @@ mod tests {
 
     #[test]
     fn interphone_tri() {
-        // ordres et annonces : copilote
-        for t in ["Non, pas de repoussage. Stop.", "Occupe-toi des communications radios et des lumières, s'il te plaît.",
-                  "Gear up.", "AP activé.", "c'est parti.", "Passe tes communications auprès de la tour."] {
-            assert!(!for_instructor(t), "{t}");
-        }
-        // questions et demandes d'explication : instructeur
-        for t in ["On fait quoi maintenant?", "Qu'est-ce que je dois dire pour les flight instruments?",
-                  "Explicite-moi pourquoi.", "je renseigne quoi sur le PFD?", "On fait la descente checklist à quel moment?"] {
-            assert!(for_instructor(t), "{t}");
+        // l'instructeur seulement s'il est nommé en tête ; tout le reste au copilote (règle du 25/12)
+        assert_eq!(correct::addressee("Instructeur, à quelle altitude je dois être ?").map(|x| x.0), Some("instructeur"));
+        for t in ["Est-ce que tu peux te t'occuper des communications radio avec l'ATC ainsi que des feux ?",
+                  "On fait quoi maintenant?", "tu me copies?"] {
+            assert!(correct::addressee(t).is_none(), "{t}");
         }
         // sur l'alternat radio : phrases de bord à ne pas transmettre
         assert!(is_intercom_phrase("appelle le contrôle pour la montée."));

@@ -68,6 +68,14 @@
   .advtoggle .note { margin: 0; flex: 1; }
   .advtoggle svg.ic { color: #7fb0ff; }
   #adv { display: grid; gap: 10px; }
+  /* « display: grid » l'emportait sur l'attribut hidden : « Réglages avancés » ne se repliait jamais (25/12) */
+  [hidden], #adv[hidden] { display: none !important; }
+  .advsearch { display: flex; gap: 8px; align-items: center; }
+  .advsearch input { flex: 1; font-size: 15px; padding: 10px 12px; }
+  .advsearch .note { margin: 0; white-space: nowrap; }
+  .fold.nomatch { display: none; }
+  #essSim select { width: 100%; }
+  #essFlightEdit { color: #7fb0ff; }
   .card.fold { padding: 0; }
   .foldhead { display: flex; align-items: center; gap: 12px; width: 100%; background: none; border: 0; color: var(--text); font: inherit;
               text-align: left; padding: 12px 14px; cursor: pointer; min-height: 52px; }
@@ -396,6 +404,10 @@
         <div class="essgrid">
           <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></svg>Vol</span><b id="essFlight" style="font-size:20px">—</b>
             <span class="note" id="essFlightSub" style="margin:0"></span><a href="#" id="essFlightEdit">Modifier le plan de vol</a></div>
+          <div class="card esscard" id="essSim"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Simulateur</span>
+            <b id="essSimName" style="font-size:20px">—</b>
+            <select id="essSimSel" aria-label="Choisir le X-Plane utilisé"></select>
+            <span class="note" id="essSimHelp" style="margin:0">Change ici entre X-Plane 11 et 12, puis « Enregistrer et appliquer ».</span></div>
           <div class="card esscard"><span class="lbl"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 0 20a15 15 0 0 1 0-20z"/></svg>Langue du contrôle</span>
             <span class="toseg" id="essLang"><button type="button" data-v="fr">Français</button><button type="button" data-v="en">Anglais</button></span>
             <span class="note" id="essLangHelp" style="margin:0"></span></div>
@@ -415,7 +427,7 @@
           </div></div>
         <button type="button" class="advtoggle" id="advToggle"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg><b>Réglages avancés</b>
           <span class="note">· vol, IA, voix, micro, X-Plane, SimBrief, copilote, débogage</span><span id="advArrow">+</span></button>
-        <div id="adv" hidden></div>
+        <div id="adv" hidden><div class="advsearch"><input type="search" id="advSearch" placeholder="Chercher un réglage : micro, dossier, SimBrief, voix, liaison…" aria-label="Chercher un réglage"><span class="note" id="advCount"></span></div></div>
       </div>
       <div class="card"><h3>Vol</h3>
         <div class="grid2">
@@ -1213,6 +1225,7 @@ async function loadConfig() {
   const r = await fetch("/api/config");
   cfg = await r.json();
   cfgLoaded = true;
+  loadXplanes();
   for (const e of form.elements) {
     if (!e.name) continue;
     const v = get(cfg, e.name);
@@ -1273,9 +1286,19 @@ function foldSummary(title) {
     h.replaceWith(head); card.append(body); card.classList.add("fold");
     body.hidden = !open[title];
     head.onclick = () => {
+      const opening = body.hidden;
+      // une seule partie ouverte à la fois (hors recherche) : la page reste courte
+      if (opening && !$("advSearch").value.trim()) {
+        for (const other of adv.querySelectorAll(".fold")) {
+          const ob = other.querySelector(".foldbody");
+          if (other !== card && !ob.hidden) { ob.hidden = true; other.querySelector(".arr").textContent = "+";
+            open[other.querySelector(".foldhead b").textContent] = false; }
+        }
+      }
       body.hidden = !body.hidden; arr.textContent = body.hidden ? "+" : "−";
       open[title] = !body.hidden;
       try { localStorage.setItem("atcia.folds", JSON.stringify(open)); } catch (_) {}
+      if (opening) head.scrollIntoView({ behavior: "smooth", block: "start" });
     };
     adv.append(card);
   }
@@ -1284,6 +1307,21 @@ function foldSummary(title) {
   const setAdv = o => { adv.hidden = !o; $("advArrow").textContent = o ? "−" : "+"; try { localStorage.setItem("atcia.adv", o ? "1" : "0"); } catch (_) {} };
   setAdv(advOpen);
   $("advToggle").onclick = () => setAdv(adv.hidden);
+  // recherche : n'affiche que les parties qui contiennent le mot, ouvertes (accents ignorés)
+  const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  $("advSearch").addEventListener("input", () => {
+    const q = norm($("advSearch").value.trim());
+    let n = 0;
+    for (const card of adv.querySelectorAll(".fold")) {
+      const body = card.querySelector(".foldbody"), arr = card.querySelector(".arr");
+      if (!q) { card.classList.remove("nomatch"); continue; }
+      const txt = norm(card.textContent + " " + [...card.querySelectorAll("input,select,textarea")].map(x => x.name + " " + (x.placeholder || "")).join(" "));
+      const hit = txt.includes(q);
+      card.classList.toggle("nomatch", !hit);
+      if (hit) { n++; body.hidden = false; arr.textContent = "−"; }
+    }
+    $("advCount").textContent = q ? (n ? n + " partie" + (n > 1 ? "s" : "") : "rien trouvé") : "";
+  });
   $("essFlightEdit").onclick = (e) => {
     e.preventDefault(); setAdv(true);
     const vol = [...adv.querySelectorAll(".foldhead")].find(x => x.textContent.startsWith("Vol"));
@@ -1312,7 +1350,46 @@ function refreshEss() {
   document.querySelectorAll("#essModes button").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
   $("essBothHelp").textContent = (fv("crew.copilot_name") || "Marcel") + " fait la radio, l'instructeur observe";
   document.querySelectorAll(".foldhead .sum").forEach(x => x.textContent = foldSummary(x.dataset.title));
+  refreshSim();
 }
+
+// ---------- simulateur : X-Plane 11 ou 12 (installations trouvées par ATC IA)
+let xpInstalls = [];
+async function loadXplanes() {
+  try { xpInstalls = (await (await fetch("/api/xplanes")).json()).installs || []; } catch (_) { xpInstalls = []; }
+  refreshSim();
+}
+function refreshSim() {
+  const sel = $("essSimSel"), cur = fv("xplane.path");
+  const list = xpInstalls;
+  const ver = p => (list.find(x => x.path === p) || {}).version || (/12/.test(p.split("/").pop() || "") ? 12 : /11/.test(p) ? 11 : 0);
+  $("essSimName").textContent = cur ? "X-Plane " + (ver(cur) || "?") : "Dossier non choisi";
+  const want = JSON.stringify(list.map(x => x.path).concat([cur]));
+  if (sel.dataset.k !== want) {
+    sel.dataset.k = want;
+    sel.replaceChildren();
+    const seen = new Set();
+    for (const x of list.concat(cur && !list.some(x => x.path === cur) ? [{ path: cur, version: ver(cur) }] : [])) {
+      if (seen.has(x.path)) continue; seen.add(x.path);
+      const where = /steamapps/.test(x.path) ? "Steam" : x.path.replace(/^\/home\/[^/]+/, "~");
+      const o = el("option", null, `X-Plane ${x.version || "?"} — ${where}`); o.value = x.path; o.title = x.path; sel.append(o);
+    }
+    const other = el("option", null, "Autre dossier… (partie X-Plane des réglages)"); other.value = "__autre"; sel.append(other);
+  }
+  if (cur && sel.value !== cur) sel.value = cur;
+}
+$("essSimSel").onchange = () => {
+  const v = $("essSimSel").value;
+  if (v === "__autre") {
+    if ($("adv").hidden) $("advToggle").click();
+    $("advSearch").value = "dossier x-plane"; $("advSearch").dispatchEvent(new Event("input"));
+    form.elements["xplane.path"].focus();
+    return;
+  }
+  form.elements["xplane.path"].value = v;
+  form.elements["xplane.path"].dispatchEvent(new Event("input", { bubbles: true }));
+  $("essSimHelp").textContent = "Changé : clique sur « Enregistrer et appliquer », puis relance X-Plane.";
+};
 
 // ---------- voix
 let voicesData = null;

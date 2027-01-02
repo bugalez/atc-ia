@@ -1,6 +1,6 @@
 [package]
 name = "atc-ia"
-version = "3.7.0"
+version = "3.7.1"
 edition = "2021"
 description = "Contrôleur aérien IA pour X-Plane 11/12"
 

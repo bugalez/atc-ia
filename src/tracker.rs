@@ -375,7 +375,10 @@ impl Tracker {
         }
         // Tour et Départ sur la même fréquence (Brest 120.100) : pas de transfert, mais le Départ doit identifier
         // l'avion et le faire monter (resté à 10 000 ft sans un mot de 21:23 à 21:47, 19/12)
-        if self.phase == Phase::Departure && s.agl_ft > 1500.0 && on_dep && !c.landing {
+        // seulement si la Tour et le Départ partagent vraiment la fréquence : COM1 sur le Départ après un transfert
+        // normal n'est pas ce cas (déclenché à tort à LFPG, 124.355 ≠ 119.250, 27/12 11:42:03)
+        let shared = self.origin.as_ref().and_then(|a| a.freq_of(&["TWR"])).zip(dep).is_some_and(|(t, d)| (t - d).abs() < 0.004);
+        if self.phase == Phase::Departure && s.agl_ft > 1500.0 && on_dep && shared && !c.landing {
             self.once("dep_same_freq".into(), format!("L'avion a décollé et passe {:.0} ft sol, sur la fréquence commune \
                 Tour/Départ. Comme Départ : annonce « contact radar » et donne-lui la montée (niveau de croisière du plan, \
                 ou un niveau intermédiaire), avec la route (direct le premier point).", s.agl_ft), &mut ev);
@@ -390,7 +393,10 @@ impl Tracker {
                 let below_ok = c.via_star && diff < 0.0;
                 if diff.abs() > 300.0 && s.vs_fpm.abs() < 400.0 && !below_ok {
                     let since = *self.dev_since.get_or_insert_with(Instant::now);
-                    let fresh = self.alt_set_at.is_some_and(|t| t.elapsed().as_secs() < 45);
+                    // une descente de croisière laisse le temps d'afficher, de programmer le FMC et d'engager
+                    // (alerte 45 s après « descendez 9000 pieds » au niveau 360, 01/01 17:55:18) : 2 min 30
+                    let grace = if diff > 5000.0 { 150 } else { 45 };
+                    let fresh = self.alt_set_at.is_some_and(|t| t.elapsed().as_secs() < grace);
                     if since.elapsed().as_secs() > 20 && !fresh {
                         let msg = if arriving && diff < 0.0 {
                             format!("L'avion est stabilisé à {:.0} ft, sous l'altitude autorisée {alt} ft, en arrivée. \

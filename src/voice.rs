@@ -558,6 +558,9 @@ impl VoicePlan {
         self.cabin = use_profile(&cfg.cabin, "fr", &old, &mut missing);
         let old = self.cabin2.clone();
         self.cabin2 = use_profile(&cfg.cabin2, "fr", &old, &mut missing);
+        // instructeur : voix VoiceStudio si elle est donnée (voix Piper inaudible chez certains, 01/01)
+        let old = self.instructor.clone();
+        self.instructor = use_profile(&cfg.instructor, "fr", &old, &mut missing);
         let all: Vec<String> = cfg.pilots_by_airline.values().flatten().chain(cfg.pilots_reserve.iter()).cloned().collect();
         for n in all { if !has(n.trim()) && !n.trim().is_empty() && !missing.contains(&n) { missing.push(n); } }
         let keep = |l: &Vec<String>| l.iter().map(|s| s.trim().to_string()).filter(|s| has(s)).collect::<Vec<_>>();

@@ -3,6 +3,20 @@
 La version s'affiche au démarrage dans la console (`[ATC IA] version …`) et en haut à gauche de la page de contrôle.
 Le numéro suit la règle : **majeure.mineure.correctif** (ex. 2.0.0).
 
+## 3.7.1 — 2 janvier 2027
+Corrections après la reprise en vol vers Los Angeles du 1er janvier et le vol LFPG → KLAX du 27 décembre (3.7.0).
+
+- **Plus de « Départ Paris » au-dessus de la Californie** : loin de l'aéroport de départ (plus de 80 NM), le Départ n'existe plus ; « contactez le Départ » devient « contactez le Contrôle » avec la bonne fréquence (17:45:08, 17:46:08 « ici Départ Paris »). L'Approche, trop loin de la destination (plus de 100 NM), renvoie au Contrôle au lieu de gérer la montée ou la descente (17:43:31, 17:54:33). En changeant de fréquence, le copilote dit « Je passe sur le Contrôle », plus « sur la fréquence » (27/12).
+- **Fin des boucles « TN7 »** : un simple « TN7 » ou « reçu, TN7 » n'appelle plus de réponse du contrôleur (5 échanges de suite, 17:53:16–17:53:52). « Poursuivez au niveau 360 » et « maintenez le niveau 360 » se collationnent avec le niveau. « Annoncez votre information ATIS » : le copilote donne la lettre écoutée. Un message répété où seule la distance change (« à 181 milles », « à 178 milles ») n'est plus recollationné.
+- **Réponse à une question du copilote** : « affirmatif », « oui » juste après « je passe en écoute ATIS ? » fait ce qu'il proposait (17:50:12, « Je n'ai pas compris : tu veux que j'appelle qui ? »).
+- **Reconnaissance vocale** : « Latice », « lattis », « Latisse » deviennent « l'ATIS » ; « checken », « chicken » deviennent « checked ». La même réponse de check-list redite juste après n'est plus envoyée au copilote (18:02:24).
+- **Descente** : après une descente donnée en croisière, l'alerte « stabilisé » attend 2 min 30 au lieu de 45 s, le temps d'afficher l'altitude et d'engager (17:55:18). Près de la destination, l'altitude publiée d'un point cité (FEKIL 2600 ft, ILS 07L) n'est plus remplacée par le plancher du relief (« remplacée par 9000 ft », 17:54:33 ; cartes strictes). Le contrôleur ne dit plus « négatif » à « je descends niveau 100 » (17:59:17) et ne change plus d'altitude sans le dire (7900 puis niveau 100, 17:59:02).
+- **Lancement en vol** : les check-lists du départ (jusqu'à l'After takeoff) sont comptées comme faites ; plus de « On fait la After takeoff checklist ? » en croisière (17:42:17).
+- **Vol du 27/12** : plus de consigne « Tour et Départ sur la même fréquence » quand ils sont différents (LFPG, 11:42:03) ; carburant annoncé en tonnes accepté (11:10:05) ; SID dite en entier (« ATREX sept Alpha », plus « ATRE7A »).
+- **Voix de l'instructeur** : au démarrage, la console dit si Piper ou la voix de l'instructeur manque. Nouveau réglage `instructor` (voice → voicestudio dans config.yaml) pour lui donner une voix VoiceStudio.
+- **Tests** : 75 tests, dont les accusés de réception, les niveaux collationnés et les noms de SID.
+- Fichiers : `src/main.rs`, `src/brain.rs`, `src/tracker.rs`, `src/checklist.rs`, `src/correct.rs`, `src/config.rs`, `src/voice.rs`, `config.example.yaml`, `Cargo.toml`, `LISEZMOI.md`, `HISTORIQUE.md`.
+
 ## 3.7.0 — 25 décembre 2026
 X-Plane 12, interphone plus simple et réglages plus courts.
 

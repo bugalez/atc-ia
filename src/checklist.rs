@@ -223,6 +223,8 @@ pub struct Checklists {
     /// « pas de check-lists pour ce vol » : plus de rappels ni d'oublis comptés
     pub disabled: bool,
     takeoff_at: Option<Instant>,
+    /// Premier passage des rappels (pour reconnaître un lancement en vol).
+    first_seen: bool,
     descent_since: Option<Instant>,
     parked_at: Option<Instant>,
     /// liste proposée par le copilote (« On fait la … ? ») en attente d'un oui ou d'un non
@@ -242,7 +244,7 @@ pub struct Checklists {
 impl Checklists {
     pub fn new(lists: Vec<List>, read_all: bool) -> Self {
         Checklists { lists, run: None, done: vec![], reminded: vec![], forgotten: vec![], read_all, disabled: false,
-                     takeoff_at: None, descent_since: None, parked_at: None, proposed: None,
+                     takeoff_at: None, first_seen: true, descent_since: None, parked_at: None, proposed: None,
                      reminded_at: Default::default(), last_start: None, postponed: None, at_holding: vec![], fill: Fill::default() }
     }
 
@@ -321,7 +323,9 @@ impl Checklists {
         let name = it.first().map(|x| x.to_lowercase()).unwrap_or_default();
         let wants_value = it.get(1).is_some_and(|x| x.contains("___"))
             || ["mcp", "altimeter", "trim", "landing data", "fuel", "pfd", "speeds"].iter().any(|k| name.contains(k));
-        words.len() <= 5 || shares || (wants_value && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit())))
+        // carburant annoncé en tonnes ou en « kilos de carburant » (« 95 tonnes à bord » refusé, 27/12 11:10:05)
+        let fuel_words = name.contains("fuel") && words.iter().any(|w| ["tonne", "carbur", "kilo", "kg", "pétrole"].iter().any(|k| w.starts_with(k)));
+        words.len() <= 5 || shares || fuel_words || (wants_value && words.iter().any(|w| w.chars().all(|c| c.is_ascii_digit())))
     }
 
     pub fn start(&mut self, i: usize, raw: &Raw, squawk: Option<&str>) -> Vec<Out> {
@@ -477,6 +481,16 @@ impl Checklists {
         let gs_kt = raw.g("gs_ms") * 1.943_84;
         let agl_ft = raw.g("agl_m") * 3.2808;
         let vs = raw.g("vs_fpm");
+        // ATC IA lancé en vol (déjà haut, pas de décollage vu) : les listes du départ sont derrière nous
+        // (« On fait la After takeoff checklist ? » en reprise de vol, 01/01 17:42:17)
+        if self.first_seen && t.s.is_some() {
+            self.first_seen = false;
+            if !on_ground && agl_ft > 3000.0 {
+                let until = self.lists.iter().position(|l| l.id == "descent").unwrap_or(0);
+                let ids: Vec<String> = self.lists.iter().take(until).map(|l| l.id.clone()).collect();
+                for id in ids { if !self.done.contains(&id) { self.done.push(id); } }
+            }
+        }
         if !on_ground && self.takeoff_at.is_none() { self.takeoff_at = Some(Instant::now()); }
         if !on_ground && t.been_airborne && vs < -500.0 && agl_ft > 4000.0 { self.descent_since.get_or_insert(Instant::now()); }
         else if vs > -200.0 { self.descent_since = None; }

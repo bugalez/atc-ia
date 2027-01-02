@@ -295,6 +295,9 @@ pub struct VoiceStudioCfg {
     pub cabin: String,
     #[serde(default = "d_vs_cabin2")]
     pub cabin2: String,
+    /// voix de l'instructeur dans VoiceStudio (vide : la voix Piper habituelle)
+    #[serde(default)]
+    pub instructor: String,
     /// pilotes du trafic : préfixe OACI de la compagnie → voix (une par avion, toujours la même)
     #[serde(default = "d_vs_airlines")]
     pub pilots_by_airline: std::collections::BTreeMap<String, Vec<String>>,
@@ -316,7 +319,7 @@ pub struct VoiceStudioCfg {
 }
 impl Default for VoiceStudioCfg {
     fn default() -> Self {
-        Self { url: d_vs_url(), timeout_s: d_vs_timeout(), seed: d_vs_seed(), controllers: d_vs_controllers(),
+        Self { instructor: String::new(), url: d_vs_url(), timeout_s: d_vs_timeout(), seed: d_vs_seed(), controllers: d_vs_controllers(),
                us_controller: d_vs_us(), copilot: d_vs_copilot(), cabin: d_vs_cabin(), cabin2: d_vs_cabin2(), pilots_by_airline: d_vs_airlines(), pilots_reserve: d_vs_reserve(),
                autostart: true, start_command: d_vs_start(), start_wait_s: d_vs_wait(), close_on_exit: true }
     }

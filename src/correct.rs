@@ -232,6 +232,9 @@ impl Corrector {
         add(r"(?i)\bsix\s*(?:ers?|airs?)\b", "06R");
         add(r"(?i)\bb[ia]n[gk]+\s?angle\b", "bank angle");
         add(r"(?i)\bri[ck]+[ao]l+e?\b", "recall");
+        // « checken », « chicken » : checked ; « Latice », « lattis », « Latisse » : l'ATIS (01/01 17:49–18:02)
+        add(r"(?i)\b(?:chec?ken|chicken|tchecked|checkt)\b", "checked");
+        add(r"(?i)(?:\ble\s+)?\b(?:lat+[iy]s+e?|lat+[iy]ce|lat+is|l'\s?h?at+[iy](?:c|ss?)e)\b", "l'ATIS");
         // mots de check-list mal entendus (vol 3.5.4)
         add(r"(?i)\bca[bp]+ine?\s?c(?:o|au|a)l+e?s?\b", "cabin call");
         add(r"(?i)\bs[iy]d\s?bel+t?s?\s?s[iy]gne?\b", "seat belt sign");
@@ -698,6 +701,10 @@ mod tests {
         assert_eq!(c.fix("Priveol TN7 au parking demande Clérency FR pour Klaas."), "Prévol TN7 au parking demande clairance IFR pour KLAX.");
         assert_eq!(c.fix("demande Kerensky FR pour Plax."), "demande clairance IFR pour KLAX.");
         assert_eq!(c.fix("Repoussage à prouver"), "Repoussage approuvé");
+        assert_eq!(c.fix("Recall checken."), "Recall checked.");
+        assert_eq!(c.fix("Annoncez information ATIS."), "Annoncez information ATIS.");
+        assert_eq!(c.fix("Passe la radio sur Latice."), "Passe la radio sur l'ATIS.");
+        assert_eq!(c.fix("Passe la radio sur le lattis de KLAX."), "Passe la radio sur l'ATIS de KLAX.");
         assert_eq!(c.fix("TN7 au parking de Montclair en Cfr pour Clax."), "TN7 au parking demande clairance IFR pour KLAX.");
         assert_eq!(c.fix("Prévole TN7 au parking de Montclairons Ciefr pour Clax."), "Prévol TN7 au parking demande clairance IFR pour KLAX.");
     }

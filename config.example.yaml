@@ -82,6 +82,7 @@ voice:
     copilot: Copilote_FR_f
     cabin: PNC_FR_f              # Hina, chef de cabine (interphone, sans effet radio)
     cabin2: PNC_FR2_f            # second PNC, fond de cabine (« cabine parée… »)
+    instructor: ""               # voix VoiceStudio de l'instructeur (vide : voix Piper) — ex. ATC_FR_Approche
     pilots_by_airline:           # préfixe OACI → voix (une par avion, toujours la même)
       AFR: [Pilote_FR_1, Pilote_FR_2, Pilote_FR_3]
       TVF: [Pilote_FR_2, Pilote_FR_1]
